@@ -20,12 +20,21 @@ internal sealed class OverlayWindow : NativeWindow, IDisposable
         CreateHandle(cp);
     }
 
+    /// <summary>Системные настройки изменились (в т.ч. схема/цвет курсора).</summary>
+    public event Action? SettingsChanged;
+
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == Native.WM_NCHITTEST)
+        switch (m.Msg)
         {
-            m.Result = (IntPtr)Native.HTTRANSPARENT; // мышь всегда проходит насквозь
-            return;
+            case Native.WM_NCHITTEST:
+                m.Result = (IntPtr)Native.HTTRANSPARENT; // мышь всегда проходит насквозь
+                return;
+            case Native.WM_SETTINGCHANGE:
+            case Native.WM_SYSCOLORCHANGE:
+            case Native.WM_THEMECHANGED:
+                SettingsChanged?.Invoke();
+                break;
         }
         base.WndProc(ref m);
     }

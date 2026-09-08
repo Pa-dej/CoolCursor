@@ -79,7 +79,11 @@ internal sealed class Renderer : IDisposable
         _fps = ResolveFps(s);
     }
 
-    public void InvalidateCursorCache() => _cursors.Invalidate();
+    private volatile bool _cacheDirty;
+    private double _lastCursorCheck;
+
+    /// <summary>Сбросить кэш спрайтов (выполняется на потоке рендера при следующем кадре).</summary>
+    public void InvalidateCursorCache() => _cacheDirty = true;
 
     public void Start()
     {
@@ -182,6 +186,15 @@ internal sealed class Renderer : IDisposable
     private void Render(double now, double frameMs)
     {
         var s = _settings;
+
+        // кэш спрайтов: сброс по событию системы + периодическая сверка пикселей,
+        // потому что Windows меняет картинку курсора внутри того же HCURSOR
+        if (_cacheDirty) { _cacheDirty = false; _cursors.Invalidate(); }
+        else if (now - _lastCursorCheck > 500)
+        {
+            _lastCursorCheck = now;
+            _cursors.RefreshIfChanged(_hCursor);
+        }
 
         // выкидываем устаревшие точки; одну «за порогом» оставляем, чтобы дорисовать отрезок к ней
         double cutoff = now - s.DurationMs;

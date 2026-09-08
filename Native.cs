@@ -111,6 +111,9 @@ internal static class Native
     public const int ENUM_CURRENT_SETTINGS = -1;
 
     public const int WM_NCHITTEST = 0x0084;
+    public const int WM_SETTINGCHANGE = 0x001A;
+    public const int WM_SYSCOLORCHANGE = 0x0015;
+    public const int WM_THEMECHANGED = 0x031A;
     public const int HTTRANSPARENT = -1;
 
     // ---------- user32 ----------

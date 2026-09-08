@@ -40,6 +40,7 @@ internal sealed class TrayApp : ApplicationContext
         _tray.DoubleClick += (_, _) => ToggleEnabled();
 
         SystemEvents.UserPreferenceChanged += (_, _) => _renderer.InvalidateCursorCache();
+        _overlay.SettingsChanged += () => _renderer.InvalidateCursorCache();
         SystemEvents.DisplaySettingsChanged += (_, _) => _renderer.ApplySettings(_settings);
     }
 

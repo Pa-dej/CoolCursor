@@ -49,6 +49,50 @@ internal sealed class CursorCapture : IDisposable
         _cache.Clear();
     }
 
+    /// <summary>
+    /// Windows при смене схемы/цвета указателя подменяет картинку внутри того же HCURSOR,
+    /// поэтому хэндл как ключ кэша ненадёжен. Перерисовываем курсор заново и, если пиксели
+    /// отличаются от закэшированных, заменяем спрайт. Возвращает true, если спрайт обновился.
+    /// </summary>
+    public bool RefreshIfChanged(IntPtr hCursor)
+    {
+        if (hCursor == IntPtr.Zero || !_cache.TryGetValue(hCursor, out var old)) return false;
+        var fresh = Render(hCursor);
+        if (fresh == null) return false;
+        if (old != null && SamePixels(old.Image, fresh.Image) && old.HotX == fresh.HotX && old.HotY == fresh.HotY)
+        {
+            fresh.Dispose();
+            return false;
+        }
+        old?.Dispose();
+        _cache[hCursor] = fresh;
+        return true;
+    }
+
+    private static unsafe bool SamePixels(Bitmap a, Bitmap b)
+    {
+        if (a.Width != b.Width || a.Height != b.Height) return false;
+        var rect = new Rectangle(0, 0, a.Width, a.Height);
+        var da = a.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        var db = b.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            int row = a.Width * 4;
+            for (int y = 0; y < a.Height; y++)
+            {
+                var ra = new ReadOnlySpan<byte>((byte*)da.Scan0 + y * da.Stride, row);
+                var rb = new ReadOnlySpan<byte>((byte*)db.Scan0 + y * db.Stride, row);
+                if (!ra.SequenceEqual(rb)) return false;
+            }
+            return true;
+        }
+        finally
+        {
+            a.UnlockBits(da);
+            b.UnlockBits(db);
+        }
+    }
+
     private static unsafe CursorSprite? Render(IntPtr hCursor)
     {
         if (!Native.GetIconInfo(hCursor, out var ii)) return null;
