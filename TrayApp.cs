@@ -54,7 +54,8 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
 
         var mode = new ToolStripMenuItem("Режим") { Name = "mode" };
-        mode.DropDownItems.Add(Radio("Motion blur", "mode", (int)EffectMode.MotionBlur, v => _settings.Mode = (EffectMode)v));
+        mode.DropDownItems.Add(Radio("Motion blur (фосфор)", "mode", (int)EffectMode.Phosphor, v => _settings.Mode = (EffectMode)v));
+        mode.DropDownItems.Add(Radio("Motion blur (классический)", "mode", (int)EffectMode.MotionBlur, v => _settings.Mode = (EffectMode)v));
         mode.DropDownItems.Add(Radio("Плавный шлейф", "mode", (int)EffectMode.Trail, v => _settings.Mode = (EffectMode)v));
         menu.Items.Add(mode);
 

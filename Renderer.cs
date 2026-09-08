@@ -8,8 +8,13 @@ namespace CoolCursor;
 /// <summary>
 /// Фоновый поток: опрашивает позицию курсора (~1000 Гц), строит траекторию,
 /// сглаживает её сплайном Catmull-Rom и на частоте монитора рисует шлейф
-/// в небольшой DIB-буфер (только bounding box шлейфа), который отдаёт в
-/// UpdateLayeredWindow.
+/// в DIB-буфер, который отдаёт в UpdateLayeredWindow.
+///
+/// Режимы:
+///  • Phosphor  — накопительный буфер: курсор впечатывается один раз в каждой пройденной
+///                точке, буфер экспоненциально гаснет (см. DrawPhosphor);
+///  • MotionBlur — хвост пересобирается из траектории каждый кадр;
+///  • Trail      — лента по траектории.
 /// </summary>
 internal sealed class Renderer : IDisposable
 {
@@ -19,7 +24,7 @@ internal sealed class Renderer : IDisposable
     private Thread? _thread;
     private volatile bool _running;
 
-    // DIB-буфер
+    // буфер вывода (compose): только bounding box того, что показываем
     private IntPtr _memDc;
     private IntPtr _dib;
     private IntPtr _oldBmp;
@@ -34,6 +39,7 @@ internal sealed class Renderer : IDisposable
     // сглаженная плотная траектория
     private struct PathPt { public double X, Y, T; }
     private readonly List<PathPt> _path = new(4096);
+    private readonly List<PathPt> _seg = new(512);
 
     // «призраки» — позиции копий курсора
     private struct Ghost { public int X, Y; public double T; }
@@ -48,6 +54,16 @@ internal sealed class Renderer : IDisposable
     private IntPtr _hCursor;
 
     private const int MaxSamples = 3000;
+
+    // ---- фосфор ----
+    private IntPtr _accDib, _accBits;
+    private int _accW, _accH, _accX, _accY;   // размер и экранное начало накопительного буфера
+    private Bitmap? _accBmp;
+    private Rectangle _accDirty;               // непустая область буфера (в координатах буфера)
+    private int _stampedIdx;                   // отрезки траектории до этого индекса уже впечатаны
+    private double _carry;                     // остаток расстояния до следующего штампа
+    private readonly byte[] _lut = new byte[256];
+    private double _lutFactor = -1;
 
     public Renderer(IntPtr hwnd, Settings settings)
     {
@@ -126,7 +142,8 @@ internal sealed class Renderer : IDisposable
         var ci = new Native.CURSORINFO { cbSize = Marshal.SizeOf<Native.CURSORINFO>() };
         if (!s.Enabled || !Native.GetCursorInfo(ref ci) || (ci.flags & Native.CURSOR_SHOWING) == 0)
         {
-            _samples.Clear();
+            ResetTrack();
+            if (!s.Enabled) FreeAccum();
             return false;
         }
         _hCursor = ci.hCursor;
@@ -135,9 +152,31 @@ internal sealed class Renderer : IDisposable
         if (_samples.Count == 0 || _samples[^1].X != cx || _samples[^1].Y != cy)
         {
             _samples.Add(new Sample { T = now, X = cx, Y = cy });
-            if (_samples.Count > MaxSamples) _samples.RemoveRange(0, _samples.Count - MaxSamples);
+            if (_samples.Count > MaxSamples) DropSamples(_samples.Count - MaxSamples);
         }
         return true;
+    }
+
+    private unsafe void ResetTrack()
+    {
+        _samples.Clear();
+        _stampedIdx = 0;
+        _carry = 0;
+        // курсор спрятали — гасим накопленный хвост сразу, чтобы он не «всплыл» при возврате
+        if (_accDib != IntPtr.Zero && !_accDirty.IsEmpty)
+        {
+            var d = _accDirty;
+            byte* basePtr = (byte*)_accBits;
+            for (int y = d.Top; y < d.Bottom; y++)
+                new Span<byte>(basePtr + ((long)y * _accW + d.Left) * 4, d.Width * 4).Clear();
+            _accDirty = Rectangle.Empty;
+        }
+    }
+
+    private void DropSamples(int count)
+    {
+        _samples.RemoveRange(0, count);
+        _stampedIdx = Math.Max(0, _stampedIdx - count);
     }
 
     private void Render(double now, double frameMs)
@@ -148,15 +187,20 @@ internal sealed class Renderer : IDisposable
         double cutoff = now - s.DurationMs;
         int drop = 0;
         while (drop < _samples.Count - 1 && _samples[drop].T < cutoff) drop++;
-        if (drop > 1) _samples.RemoveRange(0, drop - 1);
+        if (drop > 1) DropSamples(drop - 1);
 
-        if (_samples.Count < 2) { HideWindow(); return; }
-
-        BuildPath(now, s, frameMs);
-
-        bool drawn = s.Mode == EffectMode.Trail
-            ? DrawTrail(now, s)
-            : DrawMotionBlur(now, s, _hCursor);
+        bool drawn;
+        if (s.Mode == EffectMode.Phosphor)
+        {
+            drawn = DrawPhosphor(now, s, frameMs);
+        }
+        else
+        {
+            if (_accDib != IntPtr.Zero) FreeAccum();
+            if (_samples.Count < 2) { HideWindow(); return; }
+            BuildPath(now, s, frameMs);
+            drawn = s.Mode == EffectMode.Trail ? DrawTrail(now, s) : DrawMotionBlur(now, s, _hCursor);
+        }
 
         if (!drawn) HideWindow();
         else if (now - _lastTopmostKick > 1000)
@@ -167,81 +211,119 @@ internal sealed class Renderer : IDisposable
         }
     }
 
-    // ---------------- траектория ----------------
+    // ---------------- предсказание головы ----------------
 
     /// <summary>
-    /// Строит плотную сглаженную ломаную по сырым точкам.
-    /// Голова траектории экстраполируется по скорости на LatencyCompensationMs вперёд —
-    /// это компенсирует задержку композитора (аппаратный курсор двигается мгновенно,
-    /// а слоистое окно показывается на кадр позже, из-за чего при рывках хвост «отрывается»).
+    /// Dead reckoning с учётом поворота. Мышь отчитывается реже, чем мы опрашиваем (125–1000 Гц),
+    /// поэтому последняя точка почти всегда «устарела» на 0–8 мс. Предсказываем от неё
+    /// на (её возраст + задержка композитора) вперёд; направление скорости поворачиваем на
+    /// измеренную угловую скорость, чтобы на дугах голова шла по дуге, а не по касательной.
     /// </summary>
+    private bool PredictHead(double now, Settings s, double frameMs, out double hx, out double hy, out double ht)
+    {
+        int n = _samples.Count;
+        var last = _samples[n - 1];
+        hx = last.X; hy = last.Y; ht = last.T;
+
+        double lead = s.LatencyCompensationMs < 0 ? frameMs : s.LatencyCompensationMs;
+        double staleness = now - last.T;
+        const double maxStale = 30; // если отчётов нет дольше — мышь остановилась, предсказание гасим
+        if (lead <= 0 || staleness >= maxStale) return false;
+
+        int j = n - 1;
+        while (j > 0 && last.T - _samples[j - 1].T < 20) j--;
+        if (n - j < 3) return false;
+
+        int mid = (j + n - 1) / 2;
+        var a = _samples[j]; var m1 = _samples[mid];
+        double dt = last.T - a.T;
+        if (dt <= 0.2) return false;
+
+        double vx = (last.X - a.X) / dt, vy = (last.Y - a.Y) / dt;
+        double speed = Math.Sqrt(vx * vx + vy * vy);
+        if (speed <= 0.05) return false; // < 50 px/с
+
+        double omega = 0;
+        double u1x = m1.X - a.X, u1y = m1.Y - a.Y, u2x = last.X - m1.X, u2y = last.Y - m1.Y;
+        double l1 = u1x * u1x + u1y * u1y, l2 = u2x * u2x + u2y * u2y;
+        if (l1 > 1 && l2 > 1)
+        {
+            double ang = Math.Atan2(u1x * u2y - u1y * u2x, u1x * u2x + u1y * u2y);
+            double dtHalf = 0.5 * dt;
+            if (dtHalf > 0.2) omega = Math.Clamp(ang / dtHalf, -0.05, 0.05); // рад/мс
+        }
+
+        double damp = 1.0 - staleness / maxStale;
+        double horizon = (staleness + lead) * damp;
+        if (speed * horizon > 250) horizon = 250 / speed;
+        if (horizon <= 0) return false;
+
+        const int steps = 6;
+        double h = horizon / steps;
+        double px0 = last.X, py0 = last.Y, cvx = vx, cvy = vy;
+        double cs = Math.Cos(omega * h), sn = Math.Sin(omega * h);
+        for (int k = 0; k < steps; k++)
+        {
+            px0 += cvx * h; py0 += cvy * h;
+            double nvx = cvx * cs - cvy * sn, nvy = cvx * sn + cvy * cs;
+            cvx = nvx; cvy = nvy;
+        }
+        hx = px0; hy = py0; ht = last.T + horizon;
+        return true;
+    }
+
+    // ---------------- сплайн ----------------
+
+    /// <summary>
+    /// Добавляет в list точки центростремительного Catmull-Rom от p1 (включительно) до p2 (исключительно).
+    /// p0 и p3 — соседи; время интерполируется линейно между t1 и t2.
+    /// </summary>
+    private static void AddCurve(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3,
+                                 double tA, double tB, bool smooth, List<PathPt> list)
+    {
+        double chord = Dist(x1, y1, x2, y2);
+        int steps = smooth ? Math.Clamp((int)Math.Ceiling(chord / 2.0), 1, 96) : 1;
+        if (steps == 1)
+        {
+            list.Add(new PathPt { X = x1, Y = y1, T = tA });
+            return;
+        }
+
+        double t0 = 0;
+        double t1 = t0 + Math.Max(Math.Sqrt(Dist(x0, y0, x1, y1)), 1e-3);
+        double t2 = t1 + Math.Max(Math.Sqrt(chord), 1e-3);
+        double t3 = t2 + Math.Max(Math.Sqrt(Dist(x2, y2, x3, y3)), 1e-3);
+
+        for (int k = 0; k < steps; k++)
+        {
+            double u = (double)k / steps;
+            double t = t1 + (t2 - t1) * u;
+
+            double a1x = (t1 - t) / (t1 - t0) * x0 + (t - t0) / (t1 - t0) * x1;
+            double a1y = (t1 - t) / (t1 - t0) * y0 + (t - t0) / (t1 - t0) * y1;
+            double a2x = (t2 - t) / (t2 - t1) * x1 + (t - t1) / (t2 - t1) * x2;
+            double a2y = (t2 - t) / (t2 - t1) * y1 + (t - t1) / (t2 - t1) * y2;
+            double a3x = (t3 - t) / (t3 - t2) * x2 + (t - t2) / (t3 - t2) * x3;
+            double a3y = (t3 - t) / (t3 - t2) * y2 + (t - t2) / (t3 - t2) * y3;
+            double b1x = (t2 - t) / (t2 - t0) * a1x + (t - t0) / (t2 - t0) * a2x;
+            double b1y = (t2 - t) / (t2 - t0) * a1y + (t - t0) / (t2 - t0) * a2y;
+            double b2x = (t3 - t) / (t3 - t1) * a2x + (t - t1) / (t3 - t1) * a3x;
+            double b2y = (t3 - t) / (t3 - t1) * a2y + (t - t1) / (t3 - t1) * a3y;
+            double cx = (t2 - t) / (t2 - t1) * b1x + (t - t1) / (t2 - t1) * b2x;
+            double cy = (t2 - t) / (t2 - t1) * b1y + (t - t1) / (t2 - t1) * b2y;
+
+            list.Add(new PathPt { X = cx, Y = cy, T = tA + (tB - tA) * u });
+        }
+    }
+
+    /// <summary>Плотная сглаженная ломаная по всем сырым точкам + предсказанная голова (для MotionBlur/Trail).</summary>
     private void BuildPath(double now, Settings s, double frameMs)
     {
         _path.Clear();
         int n = _samples.Count;
 
-        // --- предсказание головы (dead reckoning с учётом поворота) ---
-        // Мышь отчитывается реже, чем мы опрашиваем (125–1000 Гц), поэтому последняя точка
-        // почти всегда «устарела» на 0–8 мс. Предсказываем непрерывно: от последней точки
-        // на (её возраст + задержка композитора) вперёд. Направление скорости поворачиваем
-        // на измеренную угловую скорость, чтобы на дугах голова шла по дуге, а не по касательной.
-        var last = _samples[n - 1];
-        double headX = last.X, headY = last.Y, headT = last.T;
-        double lead = s.LatencyCompensationMs < 0 ? frameMs : s.LatencyCompensationMs;
-        double staleness = now - last.T;
-        const double maxStale = 30; // если отчётов нет дольше — мышь остановилась, предсказание гасим
-        if (lead > 0 && staleness < maxStale)
-        {
-            // окно ~20 мс, минимум 3 точки
-            int j = n - 1;
-            while (j > 0 && last.T - _samples[j - 1].T < 20) j--;
-            if (n - j >= 3)
-            {
-                int mid = (j + n - 1) / 2;
-                var a = _samples[j]; var m1 = _samples[mid];
-                double dt = last.T - a.T;
-                if (dt > 0.2)
-                {
-                    // средняя скорость по окну
-                    double vx = (last.X - a.X) / dt, vy = (last.Y - a.Y) / dt;
-                    double speed = Math.Sqrt(vx * vx + vy * vy);
+        PredictHead(now, s, frameMs, out double headX, out double headY, out double headT);
 
-                    // угловая скорость: поворот вектора скорости между первой и второй половиной окна
-                    double u1x = m1.X - a.X, u1y = m1.Y - a.Y, u2x = last.X - m1.X, u2y = last.Y - m1.Y;
-                    double omega = 0;
-                    double l1 = u1x * u1x + u1y * u1y, l2 = u2x * u2x + u2y * u2y;
-                    if (l1 > 1 && l2 > 1)
-                    {
-                        double ang = Math.Atan2(u1x * u2y - u1y * u2x, u1x * u2x + u1y * u2y);
-                        double dtHalf = 0.5 * (last.T - a.T);
-                        if (dtHalf > 0.2) omega = Math.Clamp(ang / dtHalf, -0.05, 0.05); // рад/мс
-                    }
-
-                    // горизонт: возраст последнего отчёта + задержка, плавно гаснет к maxStale
-                    double damp = 1.0 - staleness / maxStale;
-                    double horizon = (staleness + lead) * damp;
-                    if (speed * horizon > 250) horizon = 250 / speed; // не улетаем при рывке
-
-                    if (speed > 0.05 && horizon > 0) // > 50 px/с
-                    {
-                        // интегрируем по дуге небольшими шагами
-                        const int steps = 6;
-                        double h = horizon / steps;
-                        double px0 = last.X, py0 = last.Y, cvx = vx, cvy = vy;
-                        double cs = Math.Cos(omega * h), sn = Math.Sin(omega * h);
-                        for (int k = 0; k < steps; k++)
-                        {
-                            px0 += cvx * h; py0 += cvy * h;
-                            double nvx = cvx * cs - cvy * sn, nvy = cvx * sn + cvy * cs;
-                            cvx = nvx; cvy = nvy;
-                        }
-                        headX = px0; headY = py0; headT = last.T + horizon;
-                    }
-                }
-            }
-        }
-
-        // массив опорных точек: сырые + предсказанная голова
         int m = n + 1;
         Span<double> px = m <= 4096 ? stackalloc double[m] : new double[m];
         Span<double> py = m <= 4096 ? stackalloc double[m] : new double[m];
@@ -250,55 +332,12 @@ internal sealed class Renderer : IDisposable
         px[n] = headX; py[n] = headY; pt[n] = headT;
         if (Math.Abs(headX - px[n - 1]) < 0.5 && Math.Abs(headY - py[n - 1]) < 0.5) m = n; // голова совпала — не дублируем
 
-        if (!s.Smoothing || m < 3)
-        {
-            for (int i = 0; i < m; i++) _path.Add(new PathPt { X = px[i], Y = py[i], T = pt[i] });
-            return;
-        }
-
-        // --- центростремительный Catmull-Rom ---
         for (int i = 0; i < m - 1; i++)
         {
-            // соседи; на концах — зеркальные фантомные точки
             double x0, y0, x3, y3;
             if (i == 0) { x0 = 2 * px[0] - px[1]; y0 = 2 * py[0] - py[1]; } else { x0 = px[i - 1]; y0 = py[i - 1]; }
             if (i + 2 >= m) { x3 = 2 * px[m - 1] - px[m - 2]; y3 = 2 * py[m - 1] - py[m - 2]; } else { x3 = px[i + 2]; y3 = py[i + 2]; }
-            double x1 = px[i], y1 = py[i], x2 = px[i + 1], y2 = py[i + 1];
-
-            double chord = Dist(x1, y1, x2, y2);
-            int steps = Math.Clamp((int)Math.Ceiling(chord / 2.0), 1, 96);
-            if (steps == 1)
-            {
-                _path.Add(new PathPt { X = x1, Y = y1, T = pt[i] });
-                continue;
-            }
-
-            // узлы (alpha = 0.5)
-            double t0 = 0;
-            double t1 = t0 + Math.Max(Math.Sqrt(Dist(x0, y0, x1, y1)), 1e-3);
-            double t2 = t1 + Math.Max(Math.Sqrt(chord), 1e-3);
-            double t3 = t2 + Math.Max(Math.Sqrt(Dist(x2, y2, x3, y3)), 1e-3);
-
-            for (int k = 0; k < steps; k++)
-            {
-                double u = (double)k / steps;
-                double t = t1 + (t2 - t1) * u;
-
-                double a1x = (t1 - t) / (t1 - t0) * x0 + (t - t0) / (t1 - t0) * x1;
-                double a1y = (t1 - t) / (t1 - t0) * y0 + (t - t0) / (t1 - t0) * y1;
-                double a2x = (t2 - t) / (t2 - t1) * x1 + (t - t1) / (t2 - t1) * x2;
-                double a2y = (t2 - t) / (t2 - t1) * y1 + (t - t1) / (t2 - t1) * y2;
-                double a3x = (t3 - t) / (t3 - t2) * x2 + (t - t2) / (t3 - t2) * x3;
-                double a3y = (t3 - t) / (t3 - t2) * y2 + (t - t2) / (t3 - t2) * y3;
-                double b1x = (t2 - t) / (t2 - t0) * a1x + (t - t0) / (t2 - t0) * a2x;
-                double b1y = (t2 - t) / (t2 - t0) * a1y + (t - t0) / (t2 - t0) * a2y;
-                double b2x = (t3 - t) / (t3 - t1) * a2x + (t - t1) / (t3 - t1) * a3x;
-                double b2y = (t3 - t) / (t3 - t1) * a2y + (t - t1) / (t3 - t1) * a3y;
-                double cx = (t2 - t) / (t2 - t1) * b1x + (t - t1) / (t2 - t1) * b2x;
-                double cy = (t2 - t) / (t2 - t1) * b1y + (t - t1) / (t2 - t1) * b2y;
-
-                _path.Add(new PathPt { X = cx, Y = cy, T = pt[i] + (pt[i + 1] - pt[i]) * u });
-            }
+            AddCurve(x0, y0, px[i], py[i], px[i + 1], py[i + 1], x3, y3, pt[i], pt[i + 1], s.Smoothing && m >= 3, _path);
         }
         _path.Add(new PathPt { X = px[m - 1], Y = py[m - 1], T = pt[m - 1] });
     }
@@ -309,7 +348,274 @@ internal sealed class Renderer : IDisposable
         return Math.Sqrt(dx * dx + dy * dy);
     }
 
-    // ---------------- motion blur ----------------
+    /// <summary>Идёт по ломаной от начала к концу и кладёт призраки через spacing px; carry — остаток до следующего.</summary>
+    private void WalkForward(List<PathPt> pts, ref double carry, double spacing, List<Ghost> outGhosts)
+    {
+        for (int i = 1; i < pts.Count; i++)
+        {
+            var p0 = pts[i - 1]; var p1 = pts[i];
+            double dx = p1.X - p0.X, dy = p1.Y - p0.Y;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-6) continue;
+            double d = carry;
+            while (d <= len)
+            {
+                double t = d / len;
+                outGhosts.Add(new Ghost
+                {
+                    X = (int)Math.Round(p0.X + dx * t),
+                    Y = (int)Math.Round(p0.Y + dy * t),
+                    T = p0.T + (p1.T - p0.T) * t,
+                });
+                d += spacing;
+            }
+            carry = d - len;
+        }
+    }
+
+    // ---------------- фосфор ----------------
+
+    /// <summary>
+    /// Накопительный рендер. Каждый кадр:
+    ///  1) буфер гаснет: все каналы умножаются на k = 0.04^(frame/Duration) (через LUT);
+    ///  2) отрезки траектории, для которых уже есть следующая точка (нужна для сплайна),
+    ///     впечатываются в буфер один раз, с шагом SpacingPx и альфой, уже учитывающей их возраст;
+    ///  3) последний отрезок и предсказанная голова рисуются поверх временно — в буфер не попадают,
+    ///     чтобы промахи прогноза не «прилипали».
+    /// Между кадрами положение ничего не меняет, только яркость → нет мерцания решётки копий.
+    /// </summary>
+    private bool DrawPhosphor(double now, Settings s, double frameMs)
+    {
+        var sprite = _cursors.Get(_hCursor);
+        if (sprite == null) return false;
+        if (!EnsureAccum()) return false;
+
+        int n = _samples.Count;
+        double spacing = s.SpacingPx;
+        // нормировка: n наложенных копий дают суммарную непрозрачность Intensity, а не заливку
+        double overlapPow = Math.Clamp(spacing / Math.Max(8, sprite.Width), 0.02, 1.0);
+        double aFull = 1.0 - Math.Pow(1.0 - s.Intensity, overlapPow);
+
+        // 1. затухание
+        if (!_accDirty.IsEmpty) Decay(frameMs, s.DurationMs);
+
+        // 2. постоянные штампы
+        if (n >= 2)
+        {
+            double staleness = now - _samples[n - 1].T;
+            // последний отрезок можно впечатать без «следующей точки», если мышь встала
+            int stampUpTo = staleness > 20 ? n - 1 : n - 2;
+            if (_stampedIdx < stampUpTo)
+            {
+                _ghosts.Clear();
+                for (int i = _stampedIdx; i < stampUpTo; i++)
+                {
+                    _seg.Clear();
+                    double x0, y0, x3, y3;
+                    if (i == 0) { x0 = 2.0 * _samples[0].X - _samples[1].X; y0 = 2.0 * _samples[0].Y - _samples[1].Y; }
+                    else { x0 = _samples[i - 1].X; y0 = _samples[i - 1].Y; }
+                    if (i + 2 >= n) { x3 = 2.0 * _samples[n - 1].X - _samples[n - 2].X; y3 = 2.0 * _samples[n - 1].Y - _samples[n - 2].Y; }
+                    else { x3 = _samples[i + 2].X; y3 = _samples[i + 2].Y; }
+                    AddCurve(x0, y0, _samples[i].X, _samples[i].Y, _samples[i + 1].X, _samples[i + 1].Y, x3, y3,
+                             _samples[i].T, _samples[i + 1].T, s.Smoothing, _seg);
+                    _seg.Add(new PathPt { X = _samples[i + 1].X, Y = _samples[i + 1].Y, T = _samples[i + 1].T });
+                    WalkForward(_seg, ref _carry, spacing, _ghosts);
+                }
+                _stampedIdx = stampUpTo;
+
+                if (_ghosts.Count > 0)
+                {
+                    using var g = Graphics.FromImage(_accBmp!);
+                    SetupFast(g);
+                    var bounds = Rectangle.Empty;
+                    foreach (var gh in _ghosts)
+                    {
+                        int level = AlphaLevel(aFull, now - gh.T, s.DurationMs);
+                        if (level <= 0) continue;
+                        var dst = new Rectangle(gh.X - sprite.HotX - _accX, gh.Y - sprite.HotY - _accY, sprite.Width, sprite.Height);
+                        dst.Intersect(new Rectangle(0, 0, _accW, _accH));
+                        if (dst.IsEmpty) continue;
+                        g.DrawImage(sprite.Image, new Rectangle(gh.X - sprite.HotX - _accX, gh.Y - sprite.HotY - _accY, sprite.Width, sprite.Height),
+                                    0, 0, sprite.Width, sprite.Height, GraphicsUnit.Pixel, GetAlphaAttrs(level));
+                        bounds = bounds.IsEmpty ? dst : Rectangle.Union(bounds, dst);
+                    }
+                    if (!bounds.IsEmpty) _accDirty = _accDirty.IsEmpty ? bounds : Rectangle.Union(_accDirty, bounds);
+                }
+            }
+        }
+
+        // 3. временная голова: от последнего впечатанного сэмпла через последний сэмпл к прогнозу
+        _ghosts.Clear();
+        if (n >= 1 && _stampedIdx <= n - 1)
+        {
+            _seg.Clear();
+            bool hasHead = n >= 2 && PredictHead(now, s, frameMs, out double hx, out double hy, out double ht);
+            int i0 = _stampedIdx;
+            if (i0 < n - 1)
+            {
+                // отрезок последний сэмпл-1 → последний сэмпл, сосед справа — прогноз или зеркало
+                double x0, y0;
+                if (i0 == 0) { x0 = 2.0 * _samples[0].X - _samples[1].X; y0 = 2.0 * _samples[0].Y - _samples[1].Y; }
+                else { x0 = _samples[i0 - 1].X; y0 = _samples[i0 - 1].Y; }
+                double x3 = hasHead ? hx : 2.0 * _samples[n - 1].X - _samples[n - 2].X;
+                double y3 = hasHead ? hy : 2.0 * _samples[n - 1].Y - _samples[n - 2].Y;
+                AddCurve(x0, y0, _samples[i0].X, _samples[i0].Y, _samples[n - 1].X, _samples[n - 1].Y, x3, y3,
+                         _samples[i0].T, _samples[n - 1].T, s.Smoothing, _seg);
+            }
+            _seg.Add(new PathPt { X = _samples[n - 1].X, Y = _samples[n - 1].Y, T = _samples[n - 1].T });
+            if (hasHead)
+            {
+                // отрезок последний сэмпл → прогноз (сосед слева — предыдущий сэмпл, справа — зеркало)
+                double x0 = _samples[n - 2].X, y0 = _samples[n - 2].Y;
+                double x3 = 2 * hx - _samples[n - 1].X, y3 = 2 * hy - _samples[n - 1].Y;
+                _seg.RemoveAt(_seg.Count - 1);
+                AddCurve(x0, y0, _samples[n - 1].X, _samples[n - 1].Y, hx, hy, x3, y3, _samples[n - 1].T, ht, s.Smoothing, _seg);
+                _seg.Add(new PathPt { X = hx, Y = hy, T = ht });
+            }
+            double carry = _carry; // локальная копия: временные призраки не двигают фазу штампов
+            WalkForward(_seg, ref carry, spacing, _ghosts);
+        }
+
+        // 4. compose: область буфера + временные призраки
+        var screenDirty = _accDirty.IsEmpty ? Rectangle.Empty : new Rectangle(_accDirty.X + _accX, _accDirty.Y + _accY, _accDirty.Width, _accDirty.Height);
+        var ghostBounds = Rectangle.Empty;
+        foreach (var gh in _ghosts)
+        {
+            var r = new Rectangle(gh.X - sprite.HotX, gh.Y - sprite.HotY, sprite.Width, sprite.Height);
+            ghostBounds = ghostBounds.IsEmpty ? r : Rectangle.Union(ghostBounds, r);
+        }
+        var R = screenDirty.IsEmpty ? ghostBounds : ghostBounds.IsEmpty ? screenDirty : Rectangle.Union(screenDirty, ghostBounds);
+        if (R.IsEmpty) return false;
+        R.Inflate(1, 1);
+
+        if (!EnsureSurface(R.Width, R.Height)) return false;
+        ClearSurface(R.Height);
+        if (!screenDirty.IsEmpty) CopyAccum(screenDirty, R);
+
+        if (_ghosts.Count > 0)
+        {
+            using var g = Graphics.FromImage(_surface!);
+            SetupFast(g);
+            foreach (var gh in _ghosts)
+            {
+                int level = AlphaLevel(aFull, now - gh.T, s.DurationMs);
+                if (level <= 0) continue;
+                var dst = new Rectangle(gh.X - sprite.HotX - R.X, gh.Y - sprite.HotY - R.Y, sprite.Width, sprite.Height);
+                g.DrawImage(sprite.Image, dst, 0, 0, sprite.Width, sprite.Height, GraphicsUnit.Pixel, GetAlphaAttrs(level));
+            }
+        }
+
+        Present(R.X, R.Y, R.Width, R.Height);
+        return true;
+    }
+
+    /// <summary>Уровень альфы (0..64) с учётом возраста: та же экспонента, что и у затухания буфера.</summary>
+    private static int AlphaLevel(double aFull, double ageMs, double durationMs)
+    {
+        if (ageMs < 0) ageMs = 0;
+        double a = aFull * Math.Pow(0.04, ageMs / durationMs);
+        return (int)Math.Round(a * 64);
+    }
+
+    private static void SetupFast(Graphics g)
+    {
+        g.CompositingMode = CompositingMode.SourceOver;
+        g.CompositingQuality = CompositingQuality.HighSpeed;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.SmoothingMode = SmoothingMode.None;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+    }
+
+    private bool EnsureAccum()
+    {
+        var vs = SystemInformation.VirtualScreen;
+        if (vs.Width <= 0 || vs.Height <= 0) return false;
+        if (_accDib != IntPtr.Zero && vs.Width == _accW && vs.Height == _accH && vs.X == _accX && vs.Y == _accY) return true;
+
+        FreeAccum();
+        var bmi = new Native.BITMAPINFO
+        {
+            bmiHeader = new Native.BITMAPINFOHEADER
+            {
+                biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(),
+                biWidth = vs.Width,
+                biHeight = -vs.Height,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = Native.BI_RGB,
+            }
+        };
+        _accDib = Native.CreateDIBSection(IntPtr.Zero, ref bmi, Native.DIB_RGB_COLORS, out _accBits, IntPtr.Zero, 0);
+        if (_accDib == IntPtr.Zero) return false;
+        _accW = vs.Width; _accH = vs.Height; _accX = vs.X; _accY = vs.Y;
+        _accBmp = new Bitmap(_accW, _accH, _accW * 4, PixelFormat.Format32bppPArgb, _accBits);
+        _accDirty = Rectangle.Empty;
+        _stampedIdx = Math.Max(0, _samples.Count - 1); // старое движение не перештамповываем
+        _carry = 0;
+        return true;
+    }
+
+    private void FreeAccum()
+    {
+        _accBmp?.Dispose();
+        _accBmp = null;
+        if (_accDib != IntPtr.Zero) { Native.DeleteObject(_accDib); _accDib = IntPtr.Zero; }
+        _accDirty = Rectangle.Empty;
+        _accW = _accH = 0;
+    }
+
+    /// <summary>Умножает все каналы в непустой области на k и ужимает область до выживших пикселей.</summary>
+    private unsafe void Decay(double frameMs, double durationMs)
+    {
+        double factor = Math.Pow(0.04, frameMs / durationMs);
+        if (factor != _lutFactor)
+        {
+            for (int v = 0; v < 256; v++) _lut[v] = (byte)(v * factor); // усечение вниз — доходит до нуля
+            _lutFactor = factor;
+        }
+
+        var d = _accDirty;
+        int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
+        byte* basePtr = (byte*)_accBits;
+        fixed (byte* lut = _lut)
+        {
+            for (int y = d.Top; y < d.Bottom; y++)
+            {
+                byte* p = basePtr + (long)y * _accW * 4 + (long)d.Left * 4;
+                for (int x = d.Left; x < d.Right; x++, p += 4)
+                {
+                    byte a = p[3];
+                    if (a == 0) continue;
+                    byte a2 = lut[a];
+                    if (a2 < 2) { *(uint*)p = 0; continue; }
+                    p[0] = lut[p[0]]; p[1] = lut[p[1]]; p[2] = lut[p[2]]; p[3] = a2;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        _accDirty = maxX < 0 ? Rectangle.Empty : Rectangle.FromLTRB(minX, minY, maxX + 1, maxY + 1);
+    }
+
+    /// <summary>Копирует область накопительного буфера (экранные координаты src) в compose-буфер с началом R.</summary>
+    private unsafe void CopyAccum(Rectangle src, Rectangle R)
+    {
+        var inter = Rectangle.Intersect(src, R);
+        if (inter.IsEmpty) return;
+        int rowBytes = inter.Width * 4;
+        byte* accBase = (byte*)_accBits;
+        byte* dstBase = (byte*)_bits;
+        for (int y = 0; y < inter.Height; y++)
+        {
+            byte* s = accBase + ((long)(inter.Y - _accY + y) * _accW + (inter.X - _accX)) * 4;
+            byte* dPtr = dstBase + ((long)(inter.Y - R.Y + y) * _dibW + (inter.X - R.X)) * 4;
+            Buffer.MemoryCopy(s, dPtr, rowBytes, rowBytes);
+        }
+    }
+
+    // ---------------- motion blur (классический) ----------------
 
     private bool DrawMotionBlur(double now, Settings s, IntPtr hCursor)
     {
@@ -337,14 +643,7 @@ internal sealed class Renderer : IDisposable
 
         using (var gfx = Graphics.FromImage(_surface!))
         {
-            gfx.CompositingMode = CompositingMode.SourceOver;
-            gfx.CompositingQuality = CompositingQuality.HighSpeed;
-            gfx.InterpolationMode = InterpolationMode.NearestNeighbor;
-            gfx.SmoothingMode = SmoothingMode.None;
-            gfx.PixelOffsetMode = PixelOffsetMode.Half;
-
-            // Чтобы n наложенных копий давали суммарную непрозрачность A, а не «заливку»,
-            // каждая копия получает a = 1 - (1 - A)^(spacing / width).
+            SetupFast(gfx);
             double overlapPow = Math.Clamp((double)s.SpacingPx / Math.Max(8, sprite.Width), 0.02, 1.0);
 
             foreach (var g in _ghosts)
@@ -367,8 +666,7 @@ internal sealed class Renderer : IDisposable
         return true;
     }
 
-    /// <summary>Равномерно раскладывает «призраки» вдоль сглаженной траектории с шагом SpacingPx,
-    /// начиная от головы (текущей/предсказанной позиции курсора) назад во времени.</summary>
+    /// <summary>Раскладывает призраки вдоль сглаженной траектории с шагом SpacingPx от головы назад.</summary>
     private void BuildGhosts(double now, Settings s)
     {
         _ghosts.Clear();
@@ -381,11 +679,11 @@ internal sealed class Renderer : IDisposable
         if (total / spacing > maxGhosts) spacing = total / maxGhosts;
 
         double cutoff = now - s.DurationMs;
-        double carry = spacing; // расстояние до следующего призрака
+        double carry = spacing;
         for (int i = _path.Count - 1; i > 0; i--)
         {
-            var p1 = _path[i];     // новее
-            var p0 = _path[i - 1]; // старее
+            var p1 = _path[i];
+            var p0 = _path[i - 1];
             double dx = p0.X - p1.X, dy = p0.Y - p1.Y;
             double len = Math.Sqrt(dx * dx + dy * dy);
             if (len < 1e-6) continue;
@@ -411,6 +709,7 @@ internal sealed class Renderer : IDisposable
 
     private ImageAttributes GetAlphaAttrs(int level)
     {
+        level = Math.Clamp(level, 1, 64);
         var a = _alphaAttrs[level];
         if (a != null) return a;
         a = new ImageAttributes();
@@ -446,7 +745,6 @@ internal sealed class Renderer : IDisposable
             gfx.SmoothingMode = SmoothingMode.AntiAlias;
             gfx.CompositingQuality = CompositingQuality.HighSpeed;
 
-            // группируем точки в отрезки ~4 px, чтобы не создавать Pen на каждый пиксель
             int lastAlpha = -1; float lastWidth = -1; Pen? pen = null;
             try
             {
@@ -481,7 +779,7 @@ internal sealed class Renderer : IDisposable
 
     private bool EnsureSurface(int w, int h)
     {
-        if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return false;
+        if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return false;
         if (_dib != IntPtr.Zero && w <= _dibW && h <= _dibH) return true;
 
         int nw = Math.Max(_dibW, (w + 63) & ~63);
@@ -581,6 +879,7 @@ internal sealed class Renderer : IDisposable
     {
         Stop();
         FreeSurface();
+        FreeAccum();
         if (_memDc != IntPtr.Zero) { Native.DeleteDC(_memDc); _memDc = IntPtr.Zero; }
         foreach (var a in _alphaAttrs) a?.Dispose();
         _cursors.Dispose();

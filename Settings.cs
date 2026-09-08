@@ -5,10 +5,16 @@ namespace CoolCursor;
 
 public enum EffectMode
 {
-    /// <summary>Полупрозрачные копии курсора вдоль траектории — motion blur.</summary>
+    /// <summary>Копии курсора вдоль траектории, хвост пересобирается каждый кадр.</summary>
     MotionBlur,
     /// <summary>Плавная затухающая лента за курсором.</summary>
     Trail,
+    /// <summary>
+    /// «Фосфор»: курсор впечатывается в накопительный буфер один раз в каждой пройденной точке,
+    /// буфер экспоненциально гаснет. Между кадрами меняется только яркость, а не положение
+    /// элементов — временно связный motion blur без мерцания решётки копий.
+    /// </summary>
+    Phosphor,
 }
 
 /// <summary>Настройки приложения. Хранятся в %AppData%\CoolCursor\settings.json.</summary>
@@ -17,7 +23,7 @@ public sealed class Settings
     public bool Enabled { get; set; } = true;
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
-    public EffectMode Mode { get; set; } = EffectMode.MotionBlur;
+    public EffectMode Mode { get; set; } = EffectMode.Phosphor;
 
     /// <summary>Сколько миллисекунд живёт шлейф.</summary>
     public int DurationMs { get; set; } = 90;
