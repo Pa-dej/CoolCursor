@@ -180,25 +180,64 @@ internal sealed class Renderer : IDisposable
         _path.Clear();
         int n = _samples.Count;
 
-        // --- предсказание головы ---
-        double headX = _samples[n - 1].X, headY = _samples[n - 1].Y, headT = _samples[n - 1].T;
+        // --- предсказание головы (dead reckoning с учётом поворота) ---
+        // Мышь отчитывается реже, чем мы опрашиваем (125–1000 Гц), поэтому последняя точка
+        // почти всегда «устарела» на 0–8 мс. Предсказываем непрерывно: от последней точки
+        // на (её возраст + задержка композитора) вперёд. Направление скорости поворачиваем
+        // на измеренную угловую скорость, чтобы на дугах голова шла по дуге, а не по касательной.
+        var last = _samples[n - 1];
+        double headX = last.X, headY = last.Y, headT = last.T;
         double lead = s.LatencyCompensationMs < 0 ? frameMs : s.LatencyCompensationMs;
-        if (lead > 0)
+        double staleness = now - last.T;
+        const double maxStale = 30; // если отчётов нет дольше — мышь остановилась, предсказание гасим
+        if (lead > 0 && staleness < maxStale)
         {
-            // скорость по последним ~8 мс
+            // окно ~20 мс, минимум 3 точки
             int j = n - 1;
-            while (j > 0 && _samples[n - 1].T - _samples[j - 1].T < 8) j--;
-            var a = _samples[j]; var b = _samples[n - 1];
-            double dt = b.T - a.T;
-            double sinceLast = now - b.T;
-            // если мышь уже остановилась (давно нет новых точек) — не экстраполируем
-            if (dt > 0.2 && sinceLast < lead + 2)
+            while (j > 0 && last.T - _samples[j - 1].T < 20) j--;
+            if (n - j >= 3)
             {
-                double vx = (b.X - a.X) / dt, vy = (b.Y - a.Y) / dt;
-                double ahead = Math.Max(0, lead - sinceLast);
-                headX = b.X + vx * ahead;
-                headY = b.Y + vy * ahead;
-                headT = b.T + ahead;
+                int mid = (j + n - 1) / 2;
+                var a = _samples[j]; var m1 = _samples[mid];
+                double dt = last.T - a.T;
+                if (dt > 0.2)
+                {
+                    // средняя скорость по окну
+                    double vx = (last.X - a.X) / dt, vy = (last.Y - a.Y) / dt;
+                    double speed = Math.Sqrt(vx * vx + vy * vy);
+
+                    // угловая скорость: поворот вектора скорости между первой и второй половиной окна
+                    double u1x = m1.X - a.X, u1y = m1.Y - a.Y, u2x = last.X - m1.X, u2y = last.Y - m1.Y;
+                    double omega = 0;
+                    double l1 = u1x * u1x + u1y * u1y, l2 = u2x * u2x + u2y * u2y;
+                    if (l1 > 1 && l2 > 1)
+                    {
+                        double ang = Math.Atan2(u1x * u2y - u1y * u2x, u1x * u2x + u1y * u2y);
+                        double dtHalf = 0.5 * (last.T - a.T);
+                        if (dtHalf > 0.2) omega = Math.Clamp(ang / dtHalf, -0.05, 0.05); // рад/мс
+                    }
+
+                    // горизонт: возраст последнего отчёта + задержка, плавно гаснет к maxStale
+                    double damp = 1.0 - staleness / maxStale;
+                    double horizon = (staleness + lead) * damp;
+                    if (speed * horizon > 250) horizon = 250 / speed; // не улетаем при рывке
+
+                    if (speed > 0.05 && horizon > 0) // > 50 px/с
+                    {
+                        // интегрируем по дуге небольшими шагами
+                        const int steps = 6;
+                        double h = horizon / steps;
+                        double px0 = last.X, py0 = last.Y, cvx = vx, cvy = vy;
+                        double cs = Math.Cos(omega * h), sn = Math.Sin(omega * h);
+                        for (int k = 0; k < steps; k++)
+                        {
+                            px0 += cvx * h; py0 += cvy * h;
+                            double nvx = cvx * cs - cvy * sn, nvy = cvx * sn + cvy * cs;
+                            cvx = nvx; cvy = nvy;
+                        }
+                        headX = px0; headY = py0; headT = last.T + horizon;
+                    }
+                }
             }
         }
 
