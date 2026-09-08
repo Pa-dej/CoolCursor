@@ -449,7 +449,8 @@ internal sealed class Renderer : IDisposable
         if (n >= 1 && _stampedIdx <= n - 1)
         {
             _seg.Clear();
-            bool hasHead = n >= 2 && PredictHead(now, s, frameMs, out double hx, out double hy, out double ht);
+            double hx = 0, hy = 0, ht = 0;
+            bool hasHead = n >= 2 && PredictHead(now, s, frameMs, out hx, out hy, out ht);
             int i0 = _stampedIdx;
             if (i0 < n - 1)
             {
