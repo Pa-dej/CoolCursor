@@ -57,6 +57,14 @@ Write-Host '>> dotnet publish (UiAccess=true)...' -ForegroundColor Cyan
 dotnet publish (Join-Path $root 'CoolCursor.csproj') -c Release -r win-x64 --self-contained false -p:UiAccess=true -o $out
 if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
 
+# 1b. Проверяем, что в exe действительно попал манифест с uiAccess="true"
+$exeBytes = [System.IO.File]::ReadAllBytes((Join-Path $out 'CoolCursor.exe'))
+$exeText  = [System.Text.Encoding]::ASCII.GetString($exeBytes)
+if ($exeText -notmatch 'uiAccess="true"') {
+    throw 'В собранный exe не попал манифест с uiAccess="true" (сборка не подхватила -p:UiAccess=true). Попробуй build.bat clean и снова build.bat.'
+}
+Write-Host '   манифест uiAccess=true: OK' -ForegroundColor DarkGray
+
 # 2. Сертификат для подписи кода (создаём один раз)
 $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq $subject | Select-Object -First 1
 if (-not $cert) {
@@ -94,5 +102,12 @@ if ($run) { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Ru
 
 # запускаем через explorer, чтобы процесс не унаследовал права администратора
 Start-Process explorer.exe -ArgumentList ('"' + (Join-Path $dest 'CoolCursor.exe') + '"')
-Write-Host "Готово. CoolCursor запущен из $dest и теперь рисуется поверх меню Пуск." -ForegroundColor Green
+Start-Sleep -Seconds 2
+$proc = Get-Process CoolCursor -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $proc) {
+    Write-Host 'ВНИМАНИЕ: процесс CoolCursor не запустился. Windows отказывает uiAccess-приложению, если подпись не доверена или exe не в Program Files.' -ForegroundColor Yellow
+} else {
+    Write-Host "Готово. CoolCursor запущен из $($proc.Path)." -ForegroundColor Green
+    Write-Host 'Проверь в меню трея строку «Поверх меню Пуск: да (uiAccess)».' -ForegroundColor Green
+}
 Pause-IfElevated

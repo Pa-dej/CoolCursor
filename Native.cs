@@ -170,6 +170,29 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
+    // ---------- токен процесса ----------
+
+    public const int TOKEN_QUERY = 0x0008;
+    public const int TokenUIAccess = 26;
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool OpenProcessToken(IntPtr processHandle, int desiredAccess, out IntPtr tokenHandle);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, out int tokenInformation, int tokenInformationLength, out int returnLength);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObject);
+
+    /// <summary>Есть ли у текущего процесса uiAccess (окна выше меню Пуск).</summary>
+    public static bool HasUiAccess()
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out IntPtr token)) return false;
+        try
+        {
+            return GetTokenInformation(token, TokenUIAccess, out int value, sizeof(int), out _) && value != 0;
+        }
+        finally { CloseHandle(token); }
+    }
+
     // ---------- shell32 ----------
 
     public const int QUNS_NOT_PRESENT = 1;

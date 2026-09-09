@@ -33,7 +33,7 @@ internal sealed class TrayApp : ApplicationContext
         _tray = new NotifyIcon
         {
             Icon = MakeIcon(),
-            Text = "CoolCursor — motion blur для курсора",
+            Text = Native.HasUiAccess() ? "CoolCursor (uiAccess)" : "CoolCursor",
             Visible = true,
             ContextMenuStrip = BuildMenu(),
         };
@@ -99,6 +99,12 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(fs);
 
         menu.Items.Add(new ToolStripSeparator());
+        bool ui = Native.HasUiAccess();
+        menu.Items.Add(new ToolStripMenuItem(ui ? "Поверх меню Пуск: да (uiAccess)" : "Поверх меню Пуск: нет (без uiAccess)")
+        {
+            Enabled = false,
+            ToolTipText = Environment.ProcessPath,
+        });
         menu.Items.Add(new ToolStripMenuItem("Запускать вместе с Windows", null, (_, _) => ToggleAutostart()) { Name = "autostart" });
         menu.Items.Add(new ToolStripMenuItem("Открыть settings.json", null, (_, _) => OpenSettingsFile()));
         menu.Items.Add(new ToolStripSeparator());
