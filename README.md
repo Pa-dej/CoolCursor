@@ -12,7 +12,8 @@ Motion blur / плавный шлейф для курсора Windows вмест
 build.bat            основная сборка: uiAccess + подпись + установка в Program Files + запуск (см. ниже)
 build.bat portable   обычная сборка без uiAccess  ->  bin\Release\net10.0-windows\CoolCursor.exe
 build.bat run        portable-сборка и запуск
-build.bat publish    однофайловый portable exe в bin\publish
+build.bat publish    однофайловый portable exe в bin\publish (без слоя над Пуском, нужен .NET 10 Runtime)
+build.bat package    пакет для друга: dist\CoolCursor-Setup.zip (см. ниже)
 build.bat uninstall  удалить uiAccess-установку и сертификат
 ```
 
@@ -58,6 +59,10 @@ Set-ExecutionPolicy -Scope Process Bypass
 Он собирает проект с `-p:UiAccess=true`, создаёт самоподписанный сертификат «CoolCursor Dev», добавляет его в доверенные корневые и доверенные издатели *этой* машины, подписывает exe и копирует программу в `C:\Program Files\CoolCursor`. Удалить всё вместе с сертификатом: `.\install-uiaccess.ps1 -Uninstall`.
 
 Обычная `dotnet build` без параметра по-прежнему даёт «портативный» exe без uiAccess, который запускается откуда угодно.
+
+## Пакет для друга
+
+`build.bat package` собирает `dist\CoolCursor-Setup.zip`: self-contained сборка (.NET внутри, ставить ничего не надо) с uiAccess-манифестом плюс `install.bat`, `uninstall.bat` и `README.txt`. У получателя `install.bat` показывает один UAC-запрос, создаёт на его машине собственный сертификат «CoolCursor Local», подписывает им exe, ставит в `C:\Program Files\CoolCursor`, добавляет в автозапуск и запускает. Подпись твоей машины ему не подошла бы — сертификату доверяет только тот компьютер, где он создан, поэтому подпись выполняется на месте.
 
 ## Как это устроено
 
