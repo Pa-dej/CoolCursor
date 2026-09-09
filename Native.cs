@@ -139,6 +139,16 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern bool EnumDisplaySettings(string? lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
 
+    // ---------- shell32 ----------
+
+    public const int QUNS_NOT_PRESENT = 1;
+    public const int QUNS_BUSY = 2;                       // полноэкранное приложение (в т.ч. borderless)
+    public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;    // эксклюзивный полноэкранный Direct3D
+    public const int QUNS_PRESENTATION_MODE = 4;
+    public const int QUNS_ACCEPTS_NOTIFICATIONS = 5;
+
+    [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int pquns);
+
     // ---------- gdi32 ----------
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);

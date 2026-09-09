@@ -92,6 +92,12 @@ internal sealed class TrayApp : ApplicationContext
             lat.DropDownItems.Add(Radio($"{ms} мс", "lat", ms, v => _settings.LatencyCompensationMs = v));
         menu.Items.Add(lat);
 
+        var fs = new ToolStripMenuItem("Пауза в полноэкранных приложениях") { Name = "fs" };
+        fs.DropDownItems.Add(Radio("Только эксклюзивный D3D", "fs", (int)FullscreenPause.Exclusive, v => _settings.FullscreenPause = (FullscreenPause)v));
+        fs.DropDownItems.Add(Radio("Любое полноэкранное", "fs", (int)FullscreenPause.Any, v => _settings.FullscreenPause = (FullscreenPause)v));
+        fs.DropDownItems.Add(Radio("Никогда", "fs", (int)FullscreenPause.Off, v => _settings.FullscreenPause = (FullscreenPause)v));
+        menu.Items.Add(fs);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Запускать вместе с Windows", null, (_, _) => ToggleAutostart()) { Name = "autostart" });
         menu.Items.Add(new ToolStripMenuItem("Открыть settings.json", null, (_, _) => OpenSettingsFile()));
@@ -119,6 +125,7 @@ internal sealed class TrayApp : ApplicationContext
         Check(menu, "fps", _settings.Fps);
         ((ToolStripMenuItem)menu.Items["smooth"]!).Checked = _settings.Smoothing;
         Check(menu, "lat", _settings.LatencyCompensationMs < 0 ? -1 : (int)Math.Round(_settings.LatencyCompensationMs));
+        Check(menu, "fs", (int)_settings.FullscreenPause);
     }
 
     private static void Check(ContextMenuStrip menu, string group, int value)

@@ -152,6 +152,25 @@ internal sealed class Renderer : IDisposable
         }
         _hCursor = ci.hCursor;
 
+        // приложение «спрятало» курсор, подменив его прозрачным — считаем скрытым
+        if (_cursors.Get(ci.hCursor) is { IsEmpty: true })
+        {
+            ResetTrack();
+            return false;
+        }
+
+        // эксклюзивный полноэкран: оверлей там всё равно не виден, а наше окно может выбить игру из этого режима
+        if (now - _lastFullscreenCheck > 250)
+        {
+            _lastFullscreenCheck = now;
+            _fullscreenPaused = IsFullscreenPause(s.FullscreenPause);
+        }
+        if (_fullscreenPaused)
+        {
+            ResetTrack();
+            return false;
+        }
+
         int cx = ci.ptScreenPos.X, cy = ci.ptScreenPos.Y;
         if (_samples.Count == 0 || _samples[^1].X != cx || _samples[^1].Y != cy)
         {
@@ -159,6 +178,17 @@ internal sealed class Renderer : IDisposable
             if (_samples.Count > MaxSamples) DropSamples(_samples.Count - MaxSamples);
         }
         return true;
+    }
+
+    private double _lastFullscreenCheck;
+    private bool _fullscreenPaused;
+
+    private static bool IsFullscreenPause(FullscreenPause mode)
+    {
+        if (mode == FullscreenPause.Off) return false;
+        if (Native.SHQueryUserNotificationState(out int state) != 0) return false;
+        return state == Native.QUNS_RUNNING_D3D_FULL_SCREEN
+            || (mode == FullscreenPause.Any && state == Native.QUNS_BUSY);
     }
 
     private unsafe void ResetTrack()

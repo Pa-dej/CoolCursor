@@ -17,6 +17,16 @@ public enum EffectMode
     Phosphor,
 }
 
+public enum FullscreenPause
+{
+    /// <summary>Никогда не останавливаться.</summary>
+    Off,
+    /// <summary>Пауза только при эксклюзивном полноэкранном Direct3D (там оверлей всё равно не виден).</summary>
+    Exclusive,
+    /// <summary>Пауза при любом полноэкранном приложении, включая borderless.</summary>
+    Any,
+}
+
 /// <summary>Настройки приложения. Хранятся в %AppData%\CoolCursor\settings.json.</summary>
 public sealed class Settings
 {
@@ -51,6 +61,10 @@ public sealed class Settings
     /// чтобы компенсировать задержку композитора. -1 — авто (один кадр), 0 — выключено.
     /// </summary>
     public double LatencyCompensationMs { get; set; } = -1;
+
+    /// <summary>Когда останавливать рендер в полноэкранных приложениях.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public FullscreenPause FullscreenPause { get; set; } = FullscreenPause.Exclusive;
 
     /// <summary>Отключать ли стандартный «след указателя» Windows (те самые клоны).</summary>
     public bool DisableWindowsTrails { get; set; } = true;

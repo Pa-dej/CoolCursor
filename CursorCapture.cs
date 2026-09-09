@@ -11,6 +11,8 @@ internal sealed class CursorSprite : IDisposable
     public int Height => Image.Height;
     public int HotX { get; init; }
     public int HotY { get; init; }
+    /// <summary>Полностью прозрачный курсор — так некоторые приложения «прячут» указатель.</summary>
+    public bool IsEmpty { get; init; }
 
     public void Dispose() => Image.Dispose();
 }
@@ -115,6 +117,7 @@ internal sealed class CursorCapture : IDisposable
             var db = onBlack.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             var dw = onWhite.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
             var dr = result.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            int maxAlpha = 0;
             try
             {
                 for (int y = 0; y < h; y++)
@@ -143,6 +146,7 @@ internal sealed class CursorCapture : IDisposable
                             pr[2] = (byte)Math.Min(pb[2], alpha);
                             pr[3] = (byte)alpha;
                         }
+                        if (pr[3] > maxAlpha) maxAlpha = pr[3];
                     }
                 }
             }
@@ -153,7 +157,7 @@ internal sealed class CursorCapture : IDisposable
                 result.UnlockBits(dr);
             }
 
-            return new CursorSprite { Image = result, HotX = ii.xHotspot, HotY = ii.yHotspot };
+            return new CursorSprite { Image = result, HotX = ii.xHotspot, HotY = ii.yHotspot, IsEmpty = maxAlpha < 8 };
         }
         finally
         {
