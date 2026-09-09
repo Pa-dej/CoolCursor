@@ -40,13 +40,13 @@ public sealed class Settings
     public EffectMode Mode { get; set; } = EffectMode.Phosphor;
 
     /// <summary>Сколько миллисекунд живёт шлейф.</summary>
-    public int DurationMs { get; set; } = 90;
+    public int DurationMs { get; set; } = 300;
 
     /// <summary>Максимальная непрозрачность шлейфа у самого курсора, 0..1.</summary>
-    public double Intensity { get; set; } = 0.6;
+    public double Intensity { get; set; } = 0.4;
 
     /// <summary>Шаг между копиями курсора в пикселях (меньше — плотнее и «жирнее» blur).</summary>
-    public int SpacingPx { get; set; } = 2;
+    public int SpacingPx { get; set; } = 1;
 
     /// <summary>Частота кадров оверлея. 0 — авто (частота обновления монитора).</summary>
     public int Fps { get; set; } = 0;
