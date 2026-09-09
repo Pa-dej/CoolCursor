@@ -45,16 +45,34 @@ $dest    = Join-Path $env:ProgramFiles 'CoolCursor'
 $subject = 'CN=CoolCursor Local'
 $runKey  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
-Get-Process CoolCursor -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 300
+# Останавливаем запущенный экземпляр и ЖДЁМ, пока он отпустит файлы
+$running = @(Get-Process CoolCursor -ErrorAction SilentlyContinue)
+if ($running) {
+    Write-Host '>> Останавливаю запущенный CoolCursor...' -ForegroundColor Cyan
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    foreach ($p in $running) { try { $p.WaitForExit(5000) | Out-Null } catch { } }
+    Start-Sleep -Milliseconds 500
+}
 
 if ($Uninstall) {
-    Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path $runKey -Name 'CoolCursor' -ErrorAction SilentlyContinue
-    foreach ($store in 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher', 'Cert:\CurrentUser\My') {
-        Get-ChildItem $store | Where-Object { $_.Subject -eq $subject -or $_.Subject -eq 'CN=CoolCursor Dev' } | Remove-Item -Force
+    $ok = $true
+    if (Test-Path $dest) {
+        Write-Host ">> Удаляю $dest..." -ForegroundColor Cyan
+        for ($i = 0; $i -lt 5; $i++) {
+            try { Remove-Item -Recurse -Force $dest -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 }
+        }
+        if (Test-Path $dest) {
+            $ok = $false
+            Write-Host "   НЕ удалось удалить $dest — папка или файлы заняты (закрой проводник/консоль, открытые в этой папке, и запусти удаление ещё раз)." -ForegroundColor Yellow
+        }
     }
-    Write-Host 'CoolCursor удалён.' -ForegroundColor Green
+    Remove-ItemProperty -Path $runKey -Name 'CoolCursor' -ErrorAction SilentlyContinue
+    Write-Host '   автозапуск: убран' -ForegroundColor DarkGray
+    foreach ($store in 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher', 'Cert:\CurrentUser\My') {
+        Get-ChildItem $store | Where-Object { $_.Subject -eq $subject -or $_.Subject -eq 'CN=CoolCursor Dev' } | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host '   сертификаты: убраны' -ForegroundColor DarkGray
+    if ($ok) { Write-Host 'CoolCursor удалён.' -ForegroundColor Green } else { Write-Host 'Удаление завершено с предупреждениями (см. выше).' -ForegroundColor Yellow }
     Pause-IfElevated
     return
 }
