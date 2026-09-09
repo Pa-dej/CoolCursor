@@ -9,10 +9,10 @@ Motion blur / плавный шлейф для курсора Windows вмест
 Нужен .NET 10 SDK (или правь `TargetFramework` в `CoolCursor.csproj` под свою версию).
 
 ```
-build.bat            обычная сборка  ->  bin\Release\net10.0-windows\CoolCursor.exe
-build.bat run        собрать и запустить
-build.bat publish    однофайловый exe в bin\publish
-build.bat uiaccess   uiAccess-сборка + подпись + установка в Program Files (см. ниже)
+build.bat            основная сборка: uiAccess + подпись + установка в Program Files + запуск (см. ниже)
+build.bat portable   обычная сборка без uiAccess  ->  bin\Release\net10.0-windows\CoolCursor.exe
+build.bat run        portable-сборка и запуск
+build.bat publish    однофайловый portable exe в bin\publish
 build.bat uninstall  удалить uiAccess-установку и сертификат
 ```
 

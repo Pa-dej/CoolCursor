@@ -4,24 +4,26 @@ setlocal
 cd /d "%~dp0"
 
 rem ------------------------------------------------------------------
-rem  build.bat            - обычная сборка (портативный exe, без uiAccess)
-rem  build.bat run        - собрать и запустить
-rem  build.bat publish    - однофайловый exe в bin\publish (чтобы кинуть другу)
-rem  build.bat uiaccess   - сборка с uiAccess + подпись + установка в Program Files
-rem                         (поверх меню Пуск; один UAC-запрос)
+rem  build.bat            - ОСНОВНАЯ сборка: uiAccess + подпись + установка в
+rem                         C:\Program Files\CoolCursor и запуск (рисует поверх меню
+rem                         Пуск; один UAC-запрос на установку, сама программа без прав)
+rem  build.bat portable   - обычная сборка без uiAccess (bin\Release, запуск откуда угодно)
+rem  build.bat run        - portable-сборка и запуск
+rem  build.bat publish    - однофайловый portable exe в bin\publish (чтобы кинуть другу)
 rem  build.bat uninstall  - убрать uiAccess-установку и сертификат
 rem  build.bat clean      - удалить bin и obj
 rem ------------------------------------------------------------------
 
 set MODE=%~1
-if "%MODE%"=="" set MODE=build
+if "%MODE%"=="" set MODE=uiaccess
 
 where dotnet >nul 2>nul || (
     echo [!] dotnet не найден. Установи .NET SDK: https://dotnet.microsoft.com/download
     exit /b 1
 )
 
-if /i "%MODE%"=="build"     goto :build
+if /i "%MODE%"=="build"     goto :uiaccess
+if /i "%MODE%"=="portable"  goto :build
 if /i "%MODE%"=="run"       goto :run
 if /i "%MODE%"=="publish"   goto :publish
 if /i "%MODE%"=="uiaccess"  goto :uiaccess
@@ -70,10 +72,10 @@ exit /b 0
 
 :help
 echo.
-echo   build.bat            обычная сборка (bin\Release\net10.0-windows\CoolCursor.exe)
-echo   build.bat run        собрать и запустить
-echo   build.bat publish    однофайловый exe в bin\publish
-echo   build.bat uiaccess   uiAccess-сборка + подпись + установка в Program Files
+echo   build.bat            uiAccess-сборка + подпись + установка в Program Files + запуск
+echo   build.bat portable   обычная сборка без uiAccess (bin\Release\net10.0-windows)
+echo   build.bat run        portable-сборка и запуск
+echo   build.bat publish    однофайловый portable exe в bin\publish
 echo   build.bat uninstall  удалить uiAccess-установку и сертификат
 echo   build.bat clean      удалить bin и obj
 echo.
