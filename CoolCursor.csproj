@@ -23,6 +23,11 @@
     Манифест с uiAccess=true: окно попадает в z-полосу выше меню Пуск / Центра уведомлений.
     Такой exe Windows запускает ТОЛЬКО подписанным и из Program Files — см. install-uiaccess.ps1.
   -->
+  <!-- Перед сборкой закрываем запущенный экземпляр, иначе exe заблокирован. Отключить: -p:KillRunning=false -->
+  <Target Name="KillRunningInstance" BeforeTargets="BeforeBuild" Condition="'$(OS)' == 'Windows_NT' And '$(KillRunning)' != 'false'">
+    <Exec Command="taskkill /IM CoolCursor.exe /F &gt;nul 2&gt;&amp;1 &amp; exit /b 0" IgnoreExitCode="true" StandardOutputImportance="low" />
+  </Target>
+
   <PropertyGroup Condition="'$(UiAccess)' == 'true'">
     <ApplicationManifest>app.uiaccess.manifest</ApplicationManifest>
     <DefineConstants>$(DefineConstants);UIACCESS</DefineConstants>
