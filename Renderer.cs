@@ -183,12 +183,42 @@ internal sealed class Renderer : IDisposable
     private double _lastFullscreenCheck;
     private bool _fullscreenPaused;
 
-    private static bool IsFullscreenPause(FullscreenPause mode)
+    private bool IsFullscreenPause(FullscreenPause mode)
     {
         if (mode == FullscreenPause.Off) return false;
-        if (Native.SHQueryUserNotificationState(out int state) != 0) return false;
-        return state == Native.QUNS_RUNNING_D3D_FULL_SCREEN
-            || (mode == FullscreenPause.Any && state == Native.QUNS_BUSY);
+        if (Native.SHQueryUserNotificationState(out int state) == 0 && state == Native.QUNS_RUNNING_D3D_FULL_SCREEN)
+            return true;
+        return mode == FullscreenPause.Any && IsForegroundFullscreenWindow();
+    }
+
+    private static readonly System.Text.StringBuilder ClassBuf = new(64);
+
+    /// <summary>
+    /// В фокусе окно без рамки, ровно накрывающее свой монитор (эксклюзивный полноэкран или borderless).
+    /// Снаружи эти случаи не различить, поэтому считаем оба «не можем нарисовать».
+    /// </summary>
+    private bool IsForegroundFullscreenWindow()
+    {
+        IntPtr fg = Native.GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == _hwnd || fg == Native.GetDesktopWindow() || fg == Native.GetShellWindow()) return false;
+
+        ClassBuf.Clear();
+        Native.GetClassName(fg, ClassBuf, ClassBuf.Capacity);
+        string cls = ClassBuf.ToString();
+        // рабочий стол, обои, панель задач, Пуск и прочие оболочечные окна — не игры
+        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+                or "Windows.UI.Core.CoreWindow" or "ApplicationFrameWindow" or "XamlExplorerHostIslandWindow")
+            return false;
+
+        int style = Native.GetWindowLong(fg, Native.GWL_STYLE);
+        if ((style & Native.WS_CAPTION) == Native.WS_CAPTION) return false; // обычное окно с заголовком (даже развёрнутое)
+
+        if (!Native.GetWindowRect(fg, out var r)) return false;
+        IntPtr mon = Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST);
+        var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (mon == IntPtr.Zero || !Native.GetMonitorInfo(mon, ref mi)) return false;
+        var m = mi.rcMonitor;
+        return r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom;
     }
 
     private unsafe void ResetTrack()

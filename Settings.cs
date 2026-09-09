@@ -21,13 +21,12 @@ public enum FullscreenPause
 {
     /// <summary>Никогда не останавливаться.</summary>
     Off,
-    /// <summary>
-    /// Пауза при эксклюзивном полноэкранном Direct3D. Осторожно: с «оптимизациями полноэкранного
-    /// режима» Windows такие игры на деле идут через DWM (оверлей виден), а система всё равно
-    /// сообщает «эксклюзив» — поэтому по умолчанию выключено.
-    /// </summary>
+    /// <summary>Только по сигналу системы об эксклюзивном полноэкранном Direct3D (OpenGL-игры не ловит).</summary>
     Exclusive,
-    /// <summary>Пауза при любом полноэкранном приложении, включая borderless.</summary>
+    /// <summary>
+    /// Пауза, когда в фокусе окно без рамки, ровно накрывающее монитор: эксклюзивный полноэкран
+    /// (там оверлей всё равно не виден) и, как побочный эффект, borderless — снаружи их не различить.
+    /// </summary>
     Any,
 }
 
@@ -68,7 +67,7 @@ public sealed class Settings
 
     /// <summary>Когда останавливать рендер в полноэкранных приложениях.</summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
-    public FullscreenPause FullscreenPause { get; set; } = FullscreenPause.Off;
+    public FullscreenPause FullscreenPause { get; set; } = FullscreenPause.Any;
 
     /// <summary>Отключать ли стандартный «след указателя» Windows (те самые клоны).</summary>
     public bool DisableWindowsTrails { get; set; } = true;

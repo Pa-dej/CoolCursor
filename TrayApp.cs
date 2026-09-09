@@ -93,9 +93,9 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(lat);
 
         var fs = new ToolStripMenuItem("Пауза в полноэкранных приложениях") { Name = "fs" };
-        fs.DropDownItems.Add(Radio("Никогда (рекомендуется)", "fs", (int)FullscreenPause.Off, v => _settings.FullscreenPause = (FullscreenPause)v));
-        fs.DropDownItems.Add(Radio("Эксклюзивный D3D", "fs", (int)FullscreenPause.Exclusive, v => _settings.FullscreenPause = (FullscreenPause)v));
-        fs.DropDownItems.Add(Radio("Любое полноэкранное", "fs", (int)FullscreenPause.Any, v => _settings.FullscreenPause = (FullscreenPause)v));
+        fs.DropDownItems.Add(Radio("Полноэкранное окно в фокусе (рекомендуется)", "fs", (int)FullscreenPause.Any, v => _settings.FullscreenPause = (FullscreenPause)v));
+        fs.DropDownItems.Add(Radio("Только эксклюзивный D3D", "fs", (int)FullscreenPause.Exclusive, v => _settings.FullscreenPause = (FullscreenPause)v));
+        fs.DropDownItems.Add(Radio("Никогда", "fs", (int)FullscreenPause.Off, v => _settings.FullscreenPause = (FullscreenPause)v));
         menu.Items.Add(fs);
 
         menu.Items.Add(new ToolStripSeparator());
