@@ -75,14 +75,14 @@ echo == dotnet publish (self-contained, single file, uiAccess manifest)
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:UiAccess=true -o "%DIST%\app" --nologo
 if errorlevel 1 exit /b 1
 del /q "%DIST%\app\*.pdb" >nul 2>nul
-copy /y install-uiaccess.ps1 "%DIST%\install.ps1" >nul
-copy /y package\install.bat "%DIST%\" >nul
+rem install.bat = шаблон-заголовок + PowerShell-скрипт установки в хвосте (один файл, без .ps1)
+copy /b package\install.bat + install-uiaccess.ps1 "%DIST%\install.bat" >nul
 copy /y package\uninstall.bat "%DIST%\" >nul
 copy /y package\README.txt "%DIST%\" >nul
 "%PS%" -NoProfile -Command "Compress-Archive -Path '%DIST%\*' -DestinationPath 'dist\CoolCursor-Setup.zip' -Force"
 if errorlevel 1 exit /b 1
 echo.
-echo OK: dist\CoolCursor-Setup.zip  (внутри: app\, install.bat, uninstall.bat, README.txt)
+echo OK: dist\CoolCursor-Setup.zip  ^(внутри: app\, install.bat, uninstall.bat, README.txt^)
 exit /b 0
 
 :uiaccess
