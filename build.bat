@@ -17,6 +17,15 @@ rem ------------------------------------------------------------------
 set MODE=%~1
 if "%MODE%"=="" set MODE=uiaccess
 
+rem PowerShell по полному пути — у некоторых PATH подрезан и 'powershell' не находится
+set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%PS%" (
+    where pwsh >nul 2>nul && set "PS=pwsh" || (
+        echo [!] PowerShell не найден: %PS%
+        exit /b 1
+    )
+)
+
 where dotnet >nul 2>nul || (
     echo [!] dotnet не найден. Установи .NET SDK: https://dotnet.microsoft.com/download
     exit /b 1
@@ -57,11 +66,11 @@ exit /b 0
 
 :uiaccess
 echo == uiAccess-сборка, подпись и установка в Program Files
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-uiaccess.ps1"
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-uiaccess.ps1"
 exit /b %errorlevel%
 
 :uninstall
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-uiaccess.ps1" -Uninstall
+"%PS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-uiaccess.ps1" -Uninstall
 exit /b %errorlevel%
 
 :clean
