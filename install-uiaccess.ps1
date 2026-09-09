@@ -1,5 +1,4 @@
-﻿#Requires -RunAsAdministrator
-<#
+﻿<#
   Собирает CoolCursor с манифестом uiAccess=true, подписывает самоподписанным сертификатом,
   добавляет сертификат в доверенные (только на этой машине) и ставит программу в Program Files.
 
@@ -7,16 +6,33 @@
   выше любых обычных topmost-окон. Единственный документированный способ оказаться над ними —
   uiAccess=true, а такие exe Windows запускает только подписанными и из защищённой папки.
 
-  Запуск (PowerShell от администратора):
+  Запуск (из любого PowerShell — скрипт сам запросит права администратора один раз):
       Set-ExecutionPolicy -Scope Process Bypass
       .\install-uiaccess.ps1
 
   Удаление:
       .\install-uiaccess.ps1 -Uninstall
+
+  Сама программа после установки работает БЕЗ прав администратора и без UAC-запросов;
+  права нужны только здесь, чтобы доверить сертификат и записать в Program Files.
 #>
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$Elevated)
 
 $ErrorActionPreference = 'Stop'
+
+# Самоподнятие: если запущены не от администратора — перезапускаем себя с UAC-запросом
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $MyInvocation.MyCommand.Path + '"'), '-Elevated')
+    if ($Uninstall) { $psArgs += '-Uninstall' }
+    Start-Process powershell.exe -Verb RunAs -ArgumentList $psArgs -Wait
+    return
+}
+
+function Pause-IfElevated {
+    if ($Elevated) { Write-Host ''; Read-Host 'Нажми Enter, чтобы закрыть окно' | Out-Null }
+}
+trap { Write-Host "ОШИБКА: $_" -ForegroundColor Red; Pause-IfElevated; exit 1 }
 $root    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dest    = Join-Path $env:ProgramFiles 'CoolCursor'
 $subject = 'CN=CoolCursor Dev'
@@ -31,6 +47,7 @@ if ($Uninstall) {
         Get-ChildItem $store | Where-Object Subject -eq $subject | Remove-Item -Force
     }
     Write-Host 'CoolCursor удалён.' -ForegroundColor Green
+    Pause-IfElevated
     return
 }
 
@@ -78,3 +95,4 @@ if ($run) { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Ru
 # запускаем через explorer, чтобы процесс не унаследовал права администратора
 Start-Process explorer.exe -ArgumentList ('"' + (Join-Path $dest 'CoolCursor.exe') + '"')
 Write-Host "Готово. CoolCursor запущен из $dest и теперь рисуется поверх меню Пуск." -ForegroundColor Green
+Pause-IfElevated
