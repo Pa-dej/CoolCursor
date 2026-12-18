@@ -61,11 +61,6 @@ fn draw(mut overlay: Overlay, mut settings: Settings, updates: Receiver<Settings
             if now >= next {
                 if let Some(f) = renderer.render(now, frame, &settings, sprite) {
                     overlay.present(f.x, f.y, f.w, f.h, f.pixels);
-                    if settings.mode == settings::Mode::Software {
-                        overlay.replace_pointer();
-                    }
-                } else if settings.mode == settings::Mode::Software {
-                    overlay.finish_motion();
                 } else {
                     overlay.hide();
                 }

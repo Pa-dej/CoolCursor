@@ -8,7 +8,6 @@ pub enum Mode {
     Trail,
     Phosphor,
     Monkey,
-    Software,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FullscreenPause {
@@ -24,7 +23,6 @@ pub struct Settings {
     pub mode: Mode,
     pub duration_ms: i32,
     pub intensity: f64,
-    pub software_blur: i32,
     pub monkey_strength: i32,
     pub spacing_px: i32,
     pub fps: i32,
@@ -42,7 +40,6 @@ impl Default for Settings {
             mode: Mode::Phosphor,
             duration_ms: 300,
             intensity: 0.4,
-            software_blur: 75,
             monkey_strength: 50,
             spacing_px: 1,
             fps: 0,
@@ -81,10 +78,7 @@ impl Settings {
             }
         }
         for (name, variants) in [
-            (
-                "Mode",
-                &["MotionBlur", "Trail", "Phosphor", "Monkey", "Software"][..],
-            ),
+            ("Mode", &["MotionBlur", "Trail", "Phosphor", "Monkey"][..]),
             ("FullscreenPause", &["Off", "Exclusive", "Any"][..]),
         ] {
             let value = fields.get_mut(name)?;
@@ -92,6 +86,11 @@ impl Settings {
                 Some(s) => s.trim().to_owned(),
                 None => value.as_i64()?.to_string(),
             };
+            // Preserve the user's other preferences when loading the retired mode.
+            if name == "Mode" && (label.eq_ignore_ascii_case("Software") || label == "4") {
+                *value = Value::from("Phosphor");
+                continue;
+            }
             let index = variants
                 .iter()
                 .position(|v| v.eq_ignore_ascii_case(&label))
@@ -99,7 +98,6 @@ impl Settings {
             *value = Value::from(*variants.get(index)?);
         }
         let mut s: Self = json::from_value(canonical).ok()?;
-        s.software_blur = s.software_blur.clamp(0, 100);
         s.monkey_strength = s.monkey_strength.clamp(0, 300);
         s.duration_ms = s.duration_ms.clamp(10, 2000);
         s.intensity = s.intensity.clamp(0.0, 1.0);
@@ -143,11 +141,17 @@ mod tests {
         }
     }
     #[test]
-    fn software_mode_round_trips() {
-        let s = Settings::parse(r#"{"Mode":4,"SoftwareBlur":150}"#).unwrap();
-        assert_eq!(s.mode, Mode::Software);
-        assert_eq!(s.software_blur, 100);
-        assert_eq!(Settings::parse(&json::to_string(&s).unwrap()), Some(s));
+    fn retired_mode_keeps_other_preferences() {
+        for input in [
+            r#"{"Mode":"Software","Fps":240,"Enabled":false,"SoftwareBlur":75}"#,
+            r#"{"Mode":4,"Fps":240,"Enabled":false}"#,
+        ] {
+            let s = Settings::parse(input).unwrap();
+            assert_eq!(s.mode, Mode::Phosphor);
+            assert_eq!(s.fps, 240);
+            assert!(!s.enabled);
+            assert!(!json::to_string(&s).unwrap().contains("Software"));
+        }
     }
     #[test]
     fn monkey_uses_separate_strength() {

@@ -308,8 +308,6 @@ impl Surface {
 
 #[derive(Default)]
 pub struct Renderer {
-    software_active: bool,
-    light: Vec<[u32; 4]>,
     points: Vec<Point>,
     path: Vec<Point>,
     ghosts: Vec<Point>,
@@ -336,106 +334,6 @@ impl Renderer {
         self.stamped = self.stamped.saturating_sub(count);
     }
 
-    // Integrate the premultiplied cursor over this frame's path. Normalizing
-    // the exposure keeps overlapping samples from becoming opaque duplicates.
-    fn software(&mut self, now: f64, blur: i32, sp: &Sprite) -> Option<Frame<'_>> {
-        let last = *self.points.last()?;
-        // An empty frame at 240 Hz is only 4 ms. Keep the software pointer
-        // through gaps between reports, but stop blurring on the first gap.
-        if now - last.t >= 100. {
-            self.software_active = false;
-            self.points.clear();
-            self.points.push(last);
-            return None;
-        }
-        if self.points.len() < 2 || now - last.t >= 16. {
-            self.points.clear();
-            self.points.push(last);
-            if !self.software_active {
-                return None;
-            }
-            let mut bounds = Rect::default();
-            bounds.include(
-                last.x as i32 - sp.hot_x,
-                last.y as i32 - sp.hot_y,
-                sp.w,
-                sp.h,
-            );
-            self.output.bounds = bounds;
-            self.output.pixels.clone_from(&sp.pixels);
-            return Some(self.output.frame());
-        }
-        self.software_active = true;
-        self.ghosts.clear();
-        self.ghosts.push(last);
-        let mut carry = 1.;
-        for pair in self.points.windows(2).rev() {
-            let (a, b) = (pair[1], pair[0]);
-            let len = a.dist(b);
-            // Skip pointer warps rather than smearing across the desktop.
-            if len > 256. {
-                break;
-            }
-            while carry <= len && self.ghosts.len() < 97 {
-                let mut p = a.lerp(b, carry / len);
-                p.x = p.x.round_ties_even();
-                p.y = p.y.round_ties_even();
-                self.ghosts.push(p);
-                carry += 1.;
-            }
-            if self.ghosts.len() >= 97 {
-                break;
-            }
-            carry -= len;
-        }
-        self.points.clear();
-        self.points.push(last);
-        let n = self.ghosts.len() - 1;
-        let mut bounds = Rect::default();
-        let exposure = blur as f64 / 100.;
-        let count = (n as f64 * exposure).ceil() as usize;
-        self.ghosts.truncate(count + 1);
-        for p in &self.ghosts {
-            bounds.include(p.x as i32 - sp.hot_x, p.y as i32 - sp.hot_y, sp.w, sp.h);
-        }
-        self.output.clear(bounds)?;
-        let pixels = &mut self.output.pixels;
-        self.light.clear();
-        self.light.try_reserve(pixels.len()).ok()?;
-        self.light.resize(pixels.len(), [0u32; 4]);
-        // Keep a visible tip even during fast flicks. Tiny movements stay crisp.
-        let spread = 0.8 * exposure * (n as f64 / 12.).min(1.);
-        let mut total = 0;
-        for (i, p) in self.ghosts.iter().enumerate() {
-            let weight = if i == 0 {
-                1. - spread
-            } else {
-                spread * 2. * (count + 1 - i) as f64 / (count * (count + 1)) as f64
-            };
-            let weight = (weight * 65536.).round() as u32;
-            total += weight;
-            let start = bounds.offset(p.x as i32 - sp.hot_x, p.y as i32 - sp.hot_y);
-            for (src, dst) in sp
-                .pixels
-                .chunks_exact(sp.w)
-                .zip(self.light[start..].chunks_mut(bounds.w()))
-            {
-                for (&color, out) in src.iter().zip(dst) {
-                    if color == 0 {
-                        continue;
-                    }
-                    for (bucket, channel) in out.iter_mut().zip(color.to_le_bytes()) {
-                        *bucket += channel as u32 * weight;
-                    }
-                }
-            }
-        }
-        for (p, channels) in pixels.iter_mut().zip(&self.light) {
-            *p = u32::from_le_bytes(channels.map(|v| ((v + total / 2) / total) as u8));
-        }
-        Some(self.output.frame())
-    }
-
     pub fn render(
         &mut self,
         now: f64,
@@ -449,9 +347,6 @@ impl Renderer {
         } else {
             s.latency_compensation_ms
         };
-        if s.mode == Mode::Software {
-            return self.software(now, s.software_blur, sp);
-        }
         if s.mode == Mode::Monkey {
             let old = self.points.partition_point(|p| last.t - p.t > 32.);
             self.discard(old);
@@ -538,7 +433,7 @@ impl Renderer {
                 walk(&self.path, step, step, &mut self.ghosts);
                 self.ghosts.retain(|p| p.t >= now - duration);
             }
-            Mode::Monkey | Mode::Software => return None,
+            Mode::Monkey => return None,
             Mode::Phosphor => {
                 // The preview uses a copy of the spacing phase.
                 walk(&self.path, self.carry, spacing, &mut self.ghosts);
@@ -712,54 +607,6 @@ mod tests {
         let f = r.render(4., 8., &s, &sprite()).unwrap();
         assert_eq!(f.x, -4);
         assert!(r.render(20., 8., &s, &sprite()).is_none());
-    }
-    #[test]
-    fn software_exposure_is_normalized_and_returns_to_hardware_at_rest() {
-        let mut r = Renderer::default();
-        let s = Settings {
-            mode: Mode::Software,
-            software_blur: 100,
-            ..Settings::default()
-        };
-        r.sample(-20, 4, 0.);
-        assert!(r.render(0., 8., &s, &sprite()).is_none());
-        r.sample(0, 4, 8.);
-        let f = r.render(8., 8., &s, &sprite()).unwrap();
-        assert_eq!((f.x, f.w), (-20, 21));
-        let alpha: u32 = f.pixels.iter().map(|p| p >> 24).sum();
-        assert!((251..=259).contains(&alpha));
-        assert!(f.pixels.iter().all(|&p| p != 0 && p < 0xffffffff));
-        for t in [12., 16., 24., 56., 104.] {
-            let sp = sprite();
-            let f = r.render(t, 1000. / 240., &s, &sp).unwrap();
-            assert_eq!((f.x, f.y), (0, 4));
-            assert_eq!(f.pixels, sp.pixels);
-        }
-        assert!(r.render(108., 8., &s, &sprite()).is_none());
-        r.sample(1, 4, 112.);
-        assert!(r.render(112., 8., &s, &sprite()).is_some());
-    }
-
-    #[test]
-    fn software_preserves_hotspot_and_alpha_at_zero_blur() {
-        let mut r = Renderer::default();
-        let s = Settings {
-            mode: Mode::Software,
-            software_blur: 0,
-            ..Settings::default()
-        };
-        let sp = Sprite {
-            w: 2,
-            h: 1,
-            hot_x: 1,
-            hot_y: 0,
-            pixels: vec![0, 0x80402010],
-        };
-        r.sample(0, 0, 0.);
-        r.sample(30, -10, 5.);
-        let f = r.render(5., 8., &s, &sp).unwrap();
-        assert_eq!((f.x, f.y), (29, -10));
-        assert_eq!(f.pixels, sp.pixels);
     }
     #[test]
     fn preview_is_temporary_and_accumulation_fades() {
