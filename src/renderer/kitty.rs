@@ -113,15 +113,8 @@ mod tests {
         }
     }
 
-    // Kitty never draws a copy of the sprite.
     fn sprite() -> Sprite {
-        Sprite {
-            w: 1,
-            h: 1,
-            hot_x: 0,
-            hot_y: 0,
-            pixels: vec![0],
-        }
+        Sprite::from_pixels(1, 1, 0, 0, vec![0xffffffff]).unwrap()
     }
 
     #[test]

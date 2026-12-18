@@ -27,6 +27,69 @@ pub struct Sprite {
     pub hot_x: i32,
     pub hot_y: i32,
     pub pixels: Vec<u32>,
+    /// Offset from the Windows click hotspot to the visible cursor body.
+    pub center_offset: (i32, i32),
+}
+
+impl Sprite {
+    pub fn from_pixels(
+        w: usize,
+        h: usize,
+        hot_x: i32,
+        hot_y: i32,
+        pixels: Vec<u32>,
+    ) -> Option<Self> {
+        if w == 0 || w.checked_mul(h)? != pixels.len() {
+            return None;
+        }
+        let peak = pixels.iter().max()? >> 24;
+        if peak < 8 {
+            return None;
+        }
+        // Ignore weak shadows even for cursors whose entire image is translucent.
+        let cutoff = peak.div_ceil(2);
+        let mut mass = 0u64;
+        let (mut sx, mut sy) = (0u64, 0u64);
+        for (i, &pixel) in pixels.iter().enumerate() {
+            let alpha = pixel >> 24;
+            if alpha < cutoff {
+                continue;
+            }
+            let weight = u64::from(alpha);
+            mass += weight;
+            sx += (i % w) as u64 * weight;
+            sy += (i / w) as u64 * weight;
+        }
+        let cx = sx as f64 / mass as f64;
+        let cy = sy as f64 / mass as f64;
+        // A concave cursor can have a transparent centroid. Attach the
+        // stroke to the closest solid pixel, using the hotspot to break ties.
+        let mut best = (f64::INFINITY, f64::INFINITY);
+        let mut center_offset = (0, 0);
+        for (i, &pixel) in pixels.iter().enumerate() {
+            if pixel >> 24 < cutoff {
+                continue;
+            }
+            let (x, y) = ((i % w) as i32, (i / w) as i32);
+            let offset = (x - hot_x, y - hot_y);
+            let rank = (
+                (x as f64 - cx).powi(2) + (y as f64 - cy).powi(2),
+                (offset.0 as f64).powi(2) + (offset.1 as f64).powi(2),
+            );
+            if rank < best {
+                best = rank;
+                center_offset = offset;
+            }
+        }
+        Some(Self {
+            w,
+            h,
+            hot_x,
+            hot_y,
+            pixels,
+            center_offset,
+        })
+    }
 }
 
 struct Dib {
@@ -171,13 +234,7 @@ fn capture(cursor: HCURSOR) -> Option<Sprite> {
     for (p, q) in pixels.iter_mut().zip(white) {
         *p = recover_pixel(*p, q);
     }
-    pixels.iter().any(|&p| p >= 0x08000000).then_some(Sprite {
-        w,
-        h,
-        hot_x: icon.xHotspot as i32,
-        hot_y: icon.yHotspot as i32,
-        pixels,
-    })
+    Sprite::from_pixels(w, h, icon.xHotspot as i32, icon.yHotspot as i32, pixels)
 }
 
 thread_local! {static RESET:Cell<bool>=const{Cell::new(false)};}
@@ -500,6 +557,33 @@ mod tests {
         let sprite = capture(arrow).unwrap();
         assert_eq!(sprite.pixels.len(), sprite.w * sprite.h);
         assert!(sprite.pixels.contains(&0));
+        let (dx, dy) = sprite.center_offset;
+        let x = (sprite.hot_x + dx) as usize;
+        let y = (sprite.hot_y + dy) as usize;
+        assert!(sprite.pixels[y * sprite.w + x] >> 24 >= 4);
+    }
+
+    #[test]
+    fn visible_center_ignores_padding_and_shadow() {
+        let mut pixels = vec![0; 32 * 32];
+        for y in 5..10 {
+            for x in 2..5 {
+                pixels[y * 32 + x] = 0xff000000;
+            }
+        }
+        pixels[31 * 32 + 31] = 0x40000000;
+        let sp = Sprite::from_pixels(32, 32, 2, 5, pixels).unwrap();
+        assert_eq!(sp.center_offset, (1, 2));
+        assert!(Sprite::from_pixels(4, 4, 0, 0, vec![0; 16]).is_none());
+    }
+
+    #[test]
+    fn hollow_cursor_anchors_on_a_visible_pixel() {
+        let mut pixels = vec![0xffffffff; 9];
+        pixels[4] = 0;
+        let sp = Sprite::from_pixels(3, 3, 1, 1, pixels).unwrap();
+        let (dx, dy) = sp.center_offset;
+        assert_eq!(dx.abs() + dy.abs(), 1);
     }
 
     #[test]

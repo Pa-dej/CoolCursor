@@ -10,6 +10,16 @@ pub struct Frame<'a> {
     pub pixels: &'a [u32],
 }
 
+impl Frame<'_> {
+    // Translate only the painted ribbon. A shape change must not become
+    // a mouse movement in the trajectory or trigger a Kitty animation.
+    fn centered(mut self, sp: &Sprite) -> Self {
+        self.x += sp.center_offset.0;
+        self.y += sp.center_offset.1;
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Point {
     pub(crate) x: f64,
@@ -363,7 +373,8 @@ impl Renderer {
         if s.mode == Mode::Kitty {
             return self
                 .kitty
-                .render(&mut self.points, now, s, &mut self.output);
+                .render(&mut self.points, now, s, &mut self.output)
+                .map(|frame| frame.centered(sp));
         }
         if s.mode == Mode::Monkey {
             let old = self.points.partition_point(|p| last.t - p.t > 32.);
@@ -443,7 +454,7 @@ impl Renderer {
         }
 
         match s.mode {
-            Mode::Trail => return self.trail(now, s),
+            Mode::Trail => return self.trail(now, s).map(|frame| frame.centered(sp)),
             Mode::MotionBlur => {
                 self.path.reverse();
                 let length: f64 = self.path.windows(2).map(|w| w[0].dist(w[1])).sum();
@@ -535,12 +546,26 @@ mod tests {
     use super::*;
 
     fn sprite() -> Sprite {
-        Sprite {
-            w: 1,
-            h: 1,
-            hot_x: 0,
-            hot_y: 0,
-            pixels: vec![0xffffffff],
+        Sprite::from_pixels(1, 1, 0, 0, vec![0xffffffff]).unwrap()
+    }
+
+    #[test]
+    fn ribbons_follow_texture_changes_without_moving_the_hotspot() {
+        let arrow = Sprite::from_pixels(5, 9, 0, 1, vec![0xffffffff; 45]).unwrap();
+        let beam = Sprite::from_pixels(5, 9, 2, 4, vec![0xffffffff; 45]).unwrap();
+        for mode in [Mode::Kitty, Mode::Trail] {
+            let s = Settings {
+                mode,
+                ..Settings::default()
+            };
+            let mut r = Renderer::default();
+            r.sample(-100, 10, 0.);
+            r.sample(-20, 10, 8.);
+            let a = r.render(8., 8., &s, &arrow).unwrap();
+            let origin = (a.x, a.y);
+            let b = r.render(8., 8., &s, &beam).unwrap();
+            assert_eq!(origin, (b.x + 2, b.y + 3));
+            assert_eq!(r.points.last().unwrap().x, -20.);
         }
     }
 

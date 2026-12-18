@@ -148,13 +148,7 @@ mod tests {
         let path = [point(0., 0., 0.), point(0., 100., 16.)];
         let trail = sample(&path, 16., 300).unwrap();
         assert_eq!(trail.extent(), [0, -48]);
-        let sprite = Sprite {
-            w: 1,
-            h: 8,
-            hot_x: 0,
-            hot_y: 0,
-            pixels: vec![0xffffffff; 8],
-        };
+        let sprite = Sprite::from_pixels(1, 8, 0, 0, vec![0xffffffff; 8]).unwrap();
         let mut pixels = [0; 56];
         trail.paint(&sprite, &mut pixels);
         assert!(pixels[48..].iter().all(|p| *p == 0));
