@@ -245,6 +245,7 @@ impl Drop for SystemPointer {
 
 pub struct Overlay {
     pointer: SystemPointer,
+    handoff: Option<Instant>,
     cursor: HCURSOR,
     hwnd: HWND,
     visible: bool,
@@ -299,6 +300,7 @@ impl Overlay {
                 hwnd,
                 visible: false,
                 pointer: SystemPointer::default(),
+                handoff: None,
                 cursor: null_mut(),
                 next_raise: now,
                 timer: timeBeginPeriod(1) == 0,
@@ -354,11 +356,29 @@ impl Overlay {
             ..Default::default()
         };
         // SAFETY: ci has the required size and lives through the call.
-        if unsafe { GetCursorInfo(&mut ci) } == 0
-            || ci.flags & CURSOR_SHOWING == 0
-            || ci.hCursor.is_null()
-        {
+        if unsafe { GetCursorInfo(&mut ci) } == 0 {
+            // An asynchronous visibility change may not have reached the
+            // desktop yet. Keep the last sharp sprite during the transition.
+            if self
+                .handoff
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
+            {
+                let mut pt = POINT::default();
+                // SAFETY: pt is a writable screen-coordinate pair.
+                if unsafe { GetCursorPos(&mut pt) } != 0 {
+                    return Some((pt.x, pt.y, self.cache.get(&self.cursor)?.as_ref()?));
+                }
+            }
             return None;
+        }
+        if ci.flags & CURSOR_SHOWING == 0 || ci.hCursor.is_null() {
+            return None;
+        }
+        if self
+            .handoff
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(20))
+        {
+            self.hide();
         }
         self.cursor = ci.hCursor;
         // A theme change can reuse the handle of an existing cursor.
@@ -443,12 +463,25 @@ impl Overlay {
         }
     }
     pub fn replace_pointer(&mut self) {
+        self.handoff = None;
         if self.visible && !self.pointer.conceal() {
             self.hide();
         }
     }
 
+    pub fn finish_motion(&mut self) {
+        if self.pointer.hidden {
+            self.pointer.restore();
+            if !self.pointer.hidden {
+                // Leave the stationary sprite in place until poll sees a
+                // visible native pointer and the compositor has had time to draw.
+                self.handoff = Some(Instant::now());
+            }
+        }
+    }
+
     pub fn hide(&mut self) {
+        self.handoff = None;
         self.pointer.restore();
         if self.visible {
             // SAFETY: the overlay owns this window on this thread.
@@ -570,10 +603,13 @@ mod tests {
         overlay.replace_pointer();
         let hidden = overlay.pointer.hidden;
         let position = overlay.poll(FullscreenPause::Off).is_some();
-        overlay.hide();
+        overlay.finish_motion();
         assert!(hidden && position);
         assert!(!overlay.pointer.hidden);
+        assert!(overlay.visible);
+        std::thread::sleep(Duration::from_millis(25));
         assert!(overlay.poll(FullscreenPause::Off).is_some());
+        assert!(!overlay.visible);
     }
     #[test]
     fn captures_system_arrow() {

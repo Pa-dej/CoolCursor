@@ -64,6 +64,8 @@ fn draw(mut overlay: Overlay, mut settings: Settings, updates: Receiver<Settings
                     if settings.mode == settings::Mode::Software {
                         overlay.replace_pointer();
                     }
+                } else if settings.mode == settings::Mode::Software {
+                    overlay.finish_motion();
                 } else {
                     overlay.hide();
                 }

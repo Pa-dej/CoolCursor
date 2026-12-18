@@ -308,6 +308,7 @@ impl Surface {
 
 #[derive(Default)]
 pub struct Renderer {
+    software_active: bool,
     light: Vec<[u32; 4]>,
     points: Vec<Point>,
     path: Vec<Point>,
@@ -339,11 +340,32 @@ impl Renderer {
     // the exposure keeps overlapping samples from becoming opaque duplicates.
     fn software(&mut self, now: f64, blur: i32, sp: &Sprite) -> Option<Frame<'_>> {
         let last = *self.points.last()?;
-        if self.points.len() < 2 || now - last.t >= 16. {
+        // An empty frame at 240 Hz is only 4 ms. Keep the software pointer
+        // through gaps between reports, but stop blurring on the first gap.
+        if now - last.t >= 100. {
+            self.software_active = false;
             self.points.clear();
             self.points.push(last);
             return None;
         }
+        if self.points.len() < 2 || now - last.t >= 16. {
+            self.points.clear();
+            self.points.push(last);
+            if !self.software_active {
+                return None;
+            }
+            let mut bounds = Rect::default();
+            bounds.include(
+                last.x as i32 - sp.hot_x,
+                last.y as i32 - sp.hot_y,
+                sp.w,
+                sp.h,
+            );
+            self.output.bounds = bounds;
+            self.output.pixels.clone_from(&sp.pixels);
+            return Some(self.output.frame());
+        }
+        self.software_active = true;
         self.ghosts.clear();
         self.ghosts.push(last);
         let mut carry = 1.;
@@ -707,7 +729,15 @@ mod tests {
         let alpha: u32 = f.pixels.iter().map(|p| p >> 24).sum();
         assert!((251..=259).contains(&alpha));
         assert!(f.pixels.iter().all(|&p| p != 0 && p < 0xffffffff));
-        assert!(r.render(16., 8., &s, &sprite()).is_none());
+        for t in [12., 16., 24., 56., 104.] {
+            let sp = sprite();
+            let f = r.render(t, 1000. / 240., &s, &sp).unwrap();
+            assert_eq!((f.x, f.y), (0, 4));
+            assert_eq!(f.pixels, sp.pixels);
+        }
+        assert!(r.render(108., 8., &s, &sprite()).is_none());
+        r.sample(1, 4, 112.);
+        assert!(r.render(112., 8., &s, &sprite()).is_some());
     }
 
     #[test]
