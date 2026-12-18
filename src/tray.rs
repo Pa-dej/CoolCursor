@@ -184,18 +184,18 @@ impl Menu {
             }
             if s.mode != Mode::Monkey {
                 self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
-                let latency = self.group(root, w!("Компенсация задержки"));
-                let current = s.latency_compensation_ms.round_ties_even() as i32;
-                self.item(latency, "Выкл", current == 0, Action::Latency(0));
-                self.item(latency, "Авто (1 кадр)", current < 0, Action::Latency(-1));
-                for ms in [4, 8, 12, 16, 24] {
-                    self.item(
-                        latency,
-                        &format!("{ms} мс"),
-                        current == ms,
-                        Action::Latency(ms),
-                    );
-                }
+            }
+            let latency = self.group(root, w!("Компенсация задержки"));
+            let current = s.latency_compensation_ms.round_ties_even() as i32;
+            self.item(latency, "Выкл", current == 0, Action::Latency(0));
+            self.item(latency, "Авто (1 кадр)", current < 0, Action::Latency(-1));
+            for ms in [4, 8, 12, 16, 24] {
+                self.item(
+                    latency,
+                    &format!("{ms} мс"),
+                    current == ms,
+                    Action::Latency(ms),
+                );
             }
             let pause = self.group(root, w!("Пауза в полноэкранных приложениях"));
             for (value, label) in [

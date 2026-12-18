@@ -10,10 +10,10 @@ pub struct Frame<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Point {
-    x: f64,
-    y: f64,
-    t: f64,
+pub(crate) struct Point {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) t: f64,
 }
 
 impl Point {
@@ -308,7 +308,6 @@ impl Surface {
 
 #[derive(Default)]
 pub struct Renderer {
-    monkey: crate::monkey::Motion,
     points: Vec<Point>,
     path: Vec<Point>,
     ghosts: Vec<Point>,
@@ -343,15 +342,21 @@ impl Renderer {
         sp: &Sprite,
     ) -> Option<Frame<'_>> {
         let last = *self.points.last()?;
+        let lead = if s.latency_compensation_ms < 0. {
+            frame_ms
+        } else {
+            s.latency_compensation_ms
+        };
         if s.mode == Mode::Monkey {
-            self.points.clear();
-            self.points.push(last);
-            let trail = self
-                .monkey
-                .sample(last.x as i32, last.y as i32, now, s.monkey_strength)?;
+            let old = self.points.partition_point(|p| last.t - p.t > 32.);
+            self.discard(old);
+            let trail = crate::monkey::sample(&self.points, now, lead, s.monkey_strength)?;
             let mut bounds = Rect::default();
             let mut stamps = [(last, 0); 12];
             for (slot, (dx, dy, weight)) in stamps.iter_mut().zip(trail.samples()) {
+                if weight == 0 {
+                    continue;
+                }
                 let p = Point {
                     x: last.x + dx as f64,
                     y: last.y + dy as f64,
@@ -359,6 +364,9 @@ impl Renderer {
                 };
                 bounds.include(p.x as i32 - sp.hot_x, p.y as i32 - sp.hot_y, sp.w, sp.h);
                 *slot = (p, weight);
+            }
+            if bounds.w() == 0 {
+                return None;
             }
             self.output.clear(bounds)?;
             for (p, weight) in stamps {
@@ -374,11 +382,6 @@ impl Renderer {
         if self.points.len() < 2 || (s.mode != Mode::Phosphor && now - last.t >= duration) {
             return None;
         }
-        let lead = if s.latency_compensation_ms < 0. {
-            frame_ms
-        } else {
-            s.latency_compensation_ms
-        };
         let head = predict(&self.points, now, lead);
         let spacing = s.spacing_px as f64;
         self.path.clear();
@@ -590,6 +593,23 @@ mod tests {
         assert_eq!(frame.y, 12);
         assert!(frame.pixels.iter().any(|&p| p != 0));
         assert!(r.render(200., 16., &s, &sprite()).is_none());
+    }
+    #[test]
+    fn monkey_uses_reports_between_frames() {
+        let mut r = Renderer::default();
+        let mut s = Settings {
+            mode: Mode::Monkey,
+            ..Settings::default()
+        };
+        r.sample(0, 0, 0.);
+        r.sample(2, 0, 2.);
+        r.sample(4, 0, 4.);
+        let f = r.render(4., 8., &s, &sprite()).unwrap();
+        assert_eq!(f.x, 6);
+        s.latency_compensation_ms = 0.;
+        let f = r.render(4., 8., &s, &sprite()).unwrap();
+        assert_eq!(f.x, -2);
+        assert!(r.render(20., 8., &s, &sprite()).is_none());
     }
     #[test]
     fn preview_is_temporary_and_accumulation_fades() {
