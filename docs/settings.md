@@ -6,7 +6,8 @@
 
 | Поле | Допустимые значения |
 | --- | --- |
-| Mode | MotionBlur (0), Trail (1), Phosphor (2) |
+| Mode | MotionBlur (0), Trail (1), Phosphor (2), Monkey (3) |
+| MonkeyStrength | 0–300 в процентах, по умолчанию 50 |
 | FullscreenPause | Off (0), Exclusive (1), Any (2) |
 | DurationMs | 10–2000 |
 | Intensity | 0–1 |

@@ -308,6 +308,7 @@ impl Surface {
 
 #[derive(Default)]
 pub struct Renderer {
+    monkey: crate::monkey::Motion,
     points: Vec<Point>,
     path: Vec<Point>,
     ghosts: Vec<Point>,
@@ -342,6 +343,29 @@ impl Renderer {
         sp: &Sprite,
     ) -> Option<Frame<'_>> {
         let last = *self.points.last()?;
+        if s.mode == Mode::Monkey {
+            self.points.clear();
+            self.points.push(last);
+            let trail = self
+                .monkey
+                .sample(last.x as i32, last.y as i32, now, s.monkey_strength)?;
+            let mut bounds = Rect::default();
+            let mut stamps = [(last, 0); 12];
+            for (slot, (dx, dy, weight)) in stamps.iter_mut().zip(trail.samples()) {
+                let p = Point {
+                    x: last.x + dx as f64,
+                    y: last.y + dy as f64,
+                    t: now,
+                };
+                bounds.include(p.x as i32 - sp.hot_x, p.y as i32 - sp.hot_y, sp.w, sp.h);
+                *slot = (p, weight);
+            }
+            self.output.clear(bounds)?;
+            for (p, weight) in stamps {
+                self.output.stamp(sp, p, weight);
+            }
+            return Some(self.output.frame());
+        }
         let duration = s.duration_ms as f64;
         let old = self.points[..self.points.len() - 1].partition_point(|p| p.t < now - duration);
         if old > 1 {
@@ -356,9 +380,6 @@ impl Renderer {
             s.latency_compensation_ms
         };
         let head = predict(&self.points, now, lead);
-        if s.mode != Mode::Phosphor && head.is_none() && now - last.t >= duration {
-            return None;
-        }
         let spacing = s.spacing_px as f64;
         self.path.clear();
         self.ghosts.clear();
@@ -414,6 +435,7 @@ impl Renderer {
                 walk(&self.path, step, step, &mut self.ghosts);
                 self.ghosts.retain(|p| p.t >= now - duration);
             }
+            Mode::Monkey => return None,
             Mode::Phosphor => {
                 // The preview uses a copy of the spacing phase.
                 walk(&self.path, self.carry, spacing, &mut self.ghosts);
@@ -553,6 +575,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn monkey_draws_behind_current_cursor_then_disappears() {
+        let mut r = Renderer::default();
+        let s = Settings {
+            mode: Mode::Monkey,
+            ..Settings::default()
+        };
+        r.sample(-200, 12, 0.);
+        assert!(r.render(0., 16., &s, &sprite()).is_none());
+        r.sample(-100, 12, 16.);
+        let frame = r.render(16., 16., &s, &sprite()).unwrap();
+        assert_eq!(frame.x, -106);
+        assert_eq!(frame.y, 12);
+        assert!(frame.pixels.iter().any(|&p| p != 0));
+        assert!(r.render(200., 16., &s, &sprite()).is_none());
+    }
     #[test]
     fn preview_is_temporary_and_accumulation_fades() {
         let mut r = Renderer::default();

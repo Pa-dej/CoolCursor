@@ -66,6 +66,7 @@ enum Action {
     Mode(Mode),
     Duration(i32),
     Intensity(i32),
+    MonkeyStrength(i32),
     Spacing(i32),
     Fps(i32),
     Latency(i32),
@@ -82,6 +83,7 @@ impl Action {
             Self::Smooth => s.smoothing = !s.smoothing,
             Self::Mode(mode) => s.mode = mode,
             Self::Duration(ms) => s.duration_ms = ms,
+            Self::MonkeyStrength(p) => s.monkey_strength = p,
             Self::Intensity(p) => s.intensity = f64::from(p) / 100.0,
             Self::Spacing(px) => s.spacing_px = px,
             Self::Fps(fps) => s.fps = fps,
@@ -132,53 +134,68 @@ impl Menu {
                 (Mode::Phosphor, "Motion blur (фосфор)"),
                 (Mode::MotionBlur, "Motion blur (классический)"),
                 (Mode::Trail, "Плавный шлейф"),
+                (Mode::Monkey, "Monkey Motion Blur"),
             ] {
                 self.item(mode, label, s.mode == value, Action::Mode(value));
             }
-            let dur = self.group(root, w!("Длина шлейфа"));
-            for ms in [50, 70, 90, 120, 160, 220, 300] {
-                self.item(
-                    dur,
-                    &format!("{ms} мс"),
-                    s.duration_ms == ms,
-                    Action::Duration(ms),
-                );
-            }
-            let intensity = self.group(root, w!("Интенсивность"));
-            for p in [25, 40, 60, 80, 100] {
-                self.item(
-                    intensity,
-                    &format!("{p} %"),
-                    (s.intensity * 100.0).round_ties_even() as i32 == p,
-                    Action::Intensity(p),
-                );
-            }
-            let spacing = self.group(root, w!("Плотность blur"));
-            for (px, label) in [
-                (1, "Максимальная (шаг 1 px)"),
-                (2, "Высокая (2 px)"),
-                (4, "Средняя (4 px)"),
-                (8, "Низкая (8 px)"),
-            ] {
-                self.item(spacing, label, s.spacing_px == px, Action::Spacing(px));
+            if s.mode == Mode::Monkey {
+                let strength = self.group(root, w!("Интенсивность Monkey"));
+                for p in [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300] {
+                    self.item(
+                        strength,
+                        &format!("{p} %"),
+                        s.monkey_strength == p,
+                        Action::MonkeyStrength(p),
+                    );
+                }
+            } else {
+                let dur = self.group(root, w!("Длина шлейфа"));
+                for ms in [50, 70, 90, 120, 160, 220, 300] {
+                    self.item(
+                        dur,
+                        &format!("{ms} мс"),
+                        s.duration_ms == ms,
+                        Action::Duration(ms),
+                    );
+                }
+                let intensity = self.group(root, w!("Интенсивность"));
+                for p in [25, 40, 60, 80, 100] {
+                    self.item(
+                        intensity,
+                        &format!("{p} %"),
+                        (s.intensity * 100.0).round_ties_even() as i32 == p,
+                        Action::Intensity(p),
+                    );
+                }
+                let spacing = self.group(root, w!("Плотность blur"));
+                for (px, label) in [
+                    (1, "Максимальная (шаг 1 px)"),
+                    (2, "Высокая (2 px)"),
+                    (4, "Средняя (4 px)"),
+                    (8, "Низкая (8 px)"),
+                ] {
+                    self.item(spacing, label, s.spacing_px == px, Action::Spacing(px));
+                }
             }
             let fps = self.group(root, w!("Частота кадров"));
             self.item(fps, "Авто (как у монитора)", s.fps == 0, Action::Fps(0));
             for f in [60, 120, 144, 165, 240] {
                 self.item(fps, &format!("{f} Гц"), s.fps == f, Action::Fps(f));
             }
-            self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
-            let latency = self.group(root, w!("Компенсация задержки"));
-            let current = s.latency_compensation_ms.round_ties_even() as i32;
-            self.item(latency, "Выкл", current == 0, Action::Latency(0));
-            self.item(latency, "Авто (1 кадр)", current < 0, Action::Latency(-1));
-            for ms in [4, 8, 12, 16, 24] {
-                self.item(
-                    latency,
-                    &format!("{ms} мс"),
-                    current == ms,
-                    Action::Latency(ms),
-                );
+            if s.mode != Mode::Monkey {
+                self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
+                let latency = self.group(root, w!("Компенсация задержки"));
+                let current = s.latency_compensation_ms.round_ties_even() as i32;
+                self.item(latency, "Выкл", current == 0, Action::Latency(0));
+                self.item(latency, "Авто (1 кадр)", current < 0, Action::Latency(-1));
+                for ms in [4, 8, 12, 16, 24] {
+                    self.item(
+                        latency,
+                        &format!("{ms} мс"),
+                        current == ms,
+                        Action::Latency(ms),
+                    );
+                }
             }
             let pause = self.group(root, w!("Пауза в полноэкранных приложениях"));
             for (value, label) in [

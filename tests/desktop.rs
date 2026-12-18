@@ -44,7 +44,11 @@ fn toggle_and_quit() {
     let dir = profile.join("CoolCursor");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("settings.json");
-    fs::write(&file, r#"{"DisableWindowsTrails":false,"Enabled":false}"#).unwrap();
+    fs::write(
+        &file,
+        r#"{"DisableWindowsTrails":false,"Enabled":false,"Mode":"Monkey","MonkeyStrength":150}"#,
+    )
+    .unwrap();
     let mut app = App(Command::new(env!("CARGO_BIN_EXE_CoolCursor"))
         .env("APPDATA", profile)
         .spawn()
@@ -77,7 +81,11 @@ fn toggle_and_quit() {
     until(|| {
         let value: serde_json_lenient::Value =
             serde_json_lenient::from_slice(&fs::read(&file).ok()?).ok()?;
-        (value["Enabled"] == true && value["DisableWindowsTrails"] == false).then_some(())
+        (value["Enabled"] == true
+            && value["DisableWindowsTrails"] == false
+            && value["Mode"] == "Monkey"
+            && value["MonkeyStrength"] == 150)
+            .then_some(())
     });
     // SAFETY: request normal shutdown via the child's tray message loop.
     unsafe {

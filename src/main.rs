@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod monkey;
 mod platform;
 mod renderer;
 mod settings;
