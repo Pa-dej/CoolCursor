@@ -8,6 +8,7 @@ pub enum Mode {
     Trail,
     Phosphor,
     Monkey,
+    Kitty,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FullscreenPause {
@@ -23,6 +24,8 @@ pub struct Settings {
     pub mode: Mode,
     pub duration_ms: i32,
     pub intensity: f64,
+    pub kitty_threshold_px: i32,
+    pub kitty_decay_ms: i32,
     pub monkey_strength: i32,
     pub spacing_px: i32,
     pub fps: i32,
@@ -40,6 +43,8 @@ impl Default for Settings {
             mode: Mode::Phosphor,
             duration_ms: 300,
             intensity: 0.4,
+            kitty_threshold_px: 20,
+            kitty_decay_ms: 180,
             monkey_strength: 50,
             spacing_px: 1,
             fps: 0,
@@ -78,7 +83,10 @@ impl Settings {
             }
         }
         for (name, variants) in [
-            ("Mode", &["MotionBlur", "Trail", "Phosphor", "Monkey"][..]),
+            (
+                "Mode",
+                &["MotionBlur", "Trail", "Phosphor", "Monkey", "Kitty"][..],
+            ),
             ("FullscreenPause", &["Off", "Exclusive", "Any"][..]),
         ] {
             let value = fields.get_mut(name)?;
@@ -87,8 +95,14 @@ impl Settings {
                 None => value.as_i64()?.to_string(),
             };
             // Preserve the user's other preferences when loading the retired mode.
-            if name == "Mode" && (label.eq_ignore_ascii_case("Software") || label == "4") {
+            if name == "Mode"
+                && (label.eq_ignore_ascii_case("Software") || label.parse::<usize>() == Ok(4))
+            {
                 *value = Value::from("Phosphor");
+                continue;
+            }
+            if name == "Mode" && label == "5" {
+                *value = Value::from("Kitty");
                 continue;
             }
             let index = variants
@@ -98,6 +112,8 @@ impl Settings {
             *value = Value::from(*variants.get(index)?);
         }
         let mut s: Self = json::from_value(canonical).ok()?;
+        s.kitty_threshold_px = s.kitty_threshold_px.clamp(1, 500);
+        s.kitty_decay_ms = s.kitty_decay_ms.clamp(40, 1000);
         s.monkey_strength = s.monkey_strength.clamp(0, 300);
         s.duration_ms = s.duration_ms.clamp(10, 2000);
         s.intensity = s.intensity.clamp(0.0, 1.0);
@@ -152,6 +168,14 @@ mod tests {
             assert!(!s.enabled);
             assert!(!json::to_string(&s).unwrap().contains("Software"));
         }
+    }
+    #[test]
+    fn kitty_settings_round_trip() {
+        let s = Settings::parse(r#"{"Mode":"Kitty","KittyThresholdPx":32,"KittyDecayMs":120}"#)
+            .unwrap();
+        assert_eq!(s.mode, Mode::Kitty);
+        assert_eq!((s.kitty_threshold_px, s.kitty_decay_ms), (32, 120));
+        assert_eq!(Settings::parse(&json::to_string(&s).unwrap()), Some(s));
     }
     #[test]
     fn monkey_uses_separate_strength() {

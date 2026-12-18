@@ -1,3 +1,4 @@
+mod kitty;
 use crate::platform::Sprite;
 use crate::settings::{Mode, Settings};
 
@@ -284,6 +285,20 @@ fn trail_color(text: &str) -> u32 {
 impl Surface {
     // Distance to a segment with round caps, with a one-pixel coverage ramp.
     fn line(&mut self, a: Point, b: Point, r: f64, color: u32, opacity: f64) {
+        self.stroke(a, b, r, r, |dst, _, coverage| {
+            over(dst, color, (64. * coverage * opacity).round() as u32)
+        });
+    }
+
+    fn stroke(
+        &mut self,
+        a: Point,
+        b: Point,
+        from: f64,
+        to: f64,
+        mut paint: impl FnMut(&mut u32, f64, f64),
+    ) {
+        let r = from.max(to);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let denom = (dx * dx + dy * dy).max(1e-12);
         for y in (a.y.min(b.y) - r).floor() as i32..(a.y.max(b.y) + r).ceil() as i32 {
@@ -292,14 +307,11 @@ impl Surface {
                 let py = y as f64 + 0.5 - a.y;
                 let t = ((px * dx + py * dy) / denom).clamp(0., 1.);
                 let (u, v) = (px - t * dx, py - t * dy);
-                let coverage = (r + 0.5 - (u * u + v * v).sqrt()).clamp(0., 1.);
+                let coverage =
+                    (from + (to - from) * t + 0.5 - (u * u + v * v).sqrt()).clamp(0., 1.);
                 if coverage > 0. {
                     let idx = self.bounds.offset(x, y);
-                    over(
-                        &mut self.pixels[idx],
-                        color,
-                        (64. * coverage * opacity).round() as u32,
-                    );
+                    paint(&mut self.pixels[idx], t, coverage);
                 }
             }
         }
@@ -308,6 +320,7 @@ impl Surface {
 
 #[derive(Default)]
 pub struct Renderer {
+    kitty: kitty::Kitty,
     points: Vec<Point>,
     path: Vec<Point>,
     ghosts: Vec<Point>,
@@ -347,6 +360,11 @@ impl Renderer {
         } else {
             s.latency_compensation_ms
         };
+        if s.mode == Mode::Kitty {
+            return self
+                .kitty
+                .render(&mut self.points, now, s, &mut self.output);
+        }
         if s.mode == Mode::Monkey {
             let old = self.points.partition_point(|p| last.t - p.t > 32.);
             self.discard(old);
@@ -433,7 +451,7 @@ impl Renderer {
                 walk(&self.path, step, step, &mut self.ghosts);
                 self.ghosts.retain(|p| p.t >= now - duration);
             }
-            Mode::Monkey => return None,
+            Mode::Monkey | Mode::Kitty => return None,
             Mode::Phosphor => {
                 // The preview uses a copy of the spacing phase.
                 walk(&self.path, self.carry, spacing, &mut self.ghosts);

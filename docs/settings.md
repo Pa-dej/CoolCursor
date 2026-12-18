@@ -6,7 +6,9 @@
 
 | Поле | Допустимые значения |
 | --- | --- |
-| Mode | MotionBlur (0), Trail (1), Phosphor (2), Monkey (3) |
+| Mode | MotionBlur (0), Trail (1), Phosphor (2), Monkey (3), Kitty (5) |
+| KittyThresholdPx | 1–500 пикселей за 16 мс, по умолчанию 20 |
+| KittyDecayMs | 40–1000 мс, по умолчанию 180 |
 | MonkeyStrength | 0–300 в процентах, по умолчанию 50 |
 | FullscreenPause | Off (0), Exclusive (1), Any (2) |
 | DurationMs | 10–2000 |

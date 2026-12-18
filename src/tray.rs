@@ -67,6 +67,8 @@ enum Action {
     Duration(i32),
     Intensity(i32),
     MonkeyStrength(i32),
+    KittyThreshold(i32),
+    KittyDecay(i32),
     Spacing(i32),
     Fps(i32),
     Latency(i32),
@@ -83,6 +85,8 @@ impl Action {
             Self::Smooth => s.smoothing = !s.smoothing,
             Self::Mode(mode) => s.mode = mode,
             Self::Duration(ms) => s.duration_ms = ms,
+            Self::KittyThreshold(p) => s.kitty_threshold_px = p,
+            Self::KittyDecay(ms) => s.kitty_decay_ms = ms,
             Self::MonkeyStrength(p) => s.monkey_strength = p,
             Self::Intensity(p) => s.intensity = f64::from(p) / 100.0,
             Self::Spacing(px) => s.spacing_px = px,
@@ -135,6 +139,7 @@ impl Menu {
                 (Mode::MotionBlur, "Motion blur (классический)"),
                 (Mode::Trail, "Плавный шлейф"),
                 (Mode::Monkey, "Monkey Motion Blur"),
+                (Mode::Kitty, "Kitty (при рывках)"),
             ] {
                 self.item(mode, label, s.mode == value, Action::Mode(value));
             }
@@ -149,14 +154,35 @@ impl Menu {
                     );
                 }
             } else {
-                let dur = self.group(root, w!("Длина шлейфа"));
-                for ms in [50, 70, 90, 120, 160, 220, 300] {
-                    self.item(
-                        dur,
-                        &format!("{ms} мс"),
-                        s.duration_ms == ms,
-                        Action::Duration(ms),
-                    );
+                if s.mode == Mode::Kitty {
+                    let threshold = self.group(root, w!("Порог рывка за 16 мс"));
+                    for px in [8, 12, 20, 32, 48, 64] {
+                        self.item(
+                            threshold,
+                            &format!("{px} px"),
+                            s.kitty_threshold_px == px,
+                            Action::KittyThreshold(px),
+                        );
+                    }
+                    let decay = self.group(root, w!("Затухание Kitty"));
+                    for ms in [80, 120, 180, 240, 320, 400] {
+                        self.item(
+                            decay,
+                            &format!("{ms} мс"),
+                            s.kitty_decay_ms == ms,
+                            Action::KittyDecay(ms),
+                        );
+                    }
+                } else {
+                    let dur = self.group(root, w!("Длина шлейфа"));
+                    for ms in [50, 70, 90, 120, 160, 220, 300] {
+                        self.item(
+                            dur,
+                            &format!("{ms} мс"),
+                            s.duration_ms == ms,
+                            Action::Duration(ms),
+                        );
+                    }
                 }
                 let intensity = self.group(root, w!("Интенсивность"));
                 for p in [25, 40, 60, 80, 100] {
@@ -167,14 +193,16 @@ impl Menu {
                         Action::Intensity(p),
                     );
                 }
-                let spacing = self.group(root, w!("Плотность blur"));
-                for (px, label) in [
-                    (1, "Максимальная (шаг 1 px)"),
-                    (2, "Высокая (2 px)"),
-                    (4, "Средняя (4 px)"),
-                    (8, "Низкая (8 px)"),
-                ] {
-                    self.item(spacing, label, s.spacing_px == px, Action::Spacing(px));
+                if s.mode != Mode::Kitty {
+                    let spacing = self.group(root, w!("Плотность blur"));
+                    for (px, label) in [
+                        (1, "Максимальная (шаг 1 px)"),
+                        (2, "Высокая (2 px)"),
+                        (4, "Средняя (4 px)"),
+                        (8, "Низкая (8 px)"),
+                    ] {
+                        self.item(spacing, label, s.spacing_px == px, Action::Spacing(px));
+                    }
                 }
             }
             let fps = self.group(root, w!("Частота кадров"));
@@ -182,7 +210,7 @@ impl Menu {
             for f in [60, 120, 144, 165, 240] {
                 self.item(fps, &format!("{f} Гц"), s.fps == f, Action::Fps(f));
             }
-            if s.mode != Mode::Monkey {
+            if !matches!(s.mode, Mode::Monkey | Mode::Kitty) {
                 self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
                 let latency = self.group(root, w!("Компенсация задержки"));
                 let current = s.latency_compensation_ms.round_ties_even() as i32;
