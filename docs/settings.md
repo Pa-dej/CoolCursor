@@ -6,7 +6,8 @@
 
 | Поле | Допустимые значения |
 | --- | --- |
-| Mode | MotionBlur (0), Trail (1), Phosphor (2), Monkey (3), Kitty (5) |
+| Mode | MotionBlur (0), Trail (1), Phosphor (2), Monkey (3), Kitty (5), Strobe (6) |
+| StrobeIntervalMs | 6–50 мс между метками, по умолчанию 16 |
 | KittyThresholdPx | 1–500 пикселей за 16 мс, по умолчанию 20 |
 | KittyDecayMs | 40–1000 мс, по умолчанию 180 |
 | MonkeyStrength | 0–300 в процентах, по умолчанию 50 |

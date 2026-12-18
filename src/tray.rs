@@ -69,6 +69,7 @@ enum Action {
     MonkeyStrength(i32),
     KittyThreshold(i32),
     KittyDecay(i32),
+    StrobeInterval(i32),
     Spacing(i32),
     Fps(i32),
     Latency(i32),
@@ -86,6 +87,7 @@ impl Action {
             Self::Mode(mode) => s.mode = mode,
             Self::Duration(ms) => s.duration_ms = ms,
             Self::KittyThreshold(p) => s.kitty_threshold_px = p,
+            Self::StrobeInterval(ms) => s.strobe_interval_ms = ms,
             Self::KittyDecay(ms) => s.kitty_decay_ms = ms,
             Self::MonkeyStrength(p) => s.monkey_strength = p,
             Self::Intensity(p) => s.intensity = f64::from(p) / 100.0,
@@ -140,6 +142,7 @@ impl Menu {
                 (Mode::Trail, "Плавный шлейф"),
                 (Mode::Monkey, "Monkey Motion Blur"),
                 (Mode::Kitty, "Kitty (при рывках)"),
+                (Mode::Strobe, "Стробоскоп"),
             ] {
                 self.item(mode, label, s.mode == value, Action::Mode(value));
             }
@@ -154,7 +157,17 @@ impl Menu {
                     );
                 }
             } else {
-                if s.mode == Mode::Kitty {
+                if s.mode == Mode::Strobe {
+                    let interval = self.group(root, w!("Интервал меток"));
+                    for ms in [8, 12, 16, 20, 24, 32] {
+                        self.item(
+                            interval,
+                            &format!("{ms} мс"),
+                            s.strobe_interval_ms == ms,
+                            Action::StrobeInterval(ms),
+                        );
+                    }
+                } else if s.mode == Mode::Kitty {
                     let threshold = self.group(root, w!("Порог рывка за 16 мс"));
                     for px in [8, 12, 20, 32, 48, 64] {
                         self.item(
@@ -193,7 +206,7 @@ impl Menu {
                         Action::Intensity(p),
                     );
                 }
-                if s.mode != Mode::Kitty {
+                if !matches!(s.mode, Mode::Kitty | Mode::Strobe) {
                     let spacing = self.group(root, w!("Плотность blur"));
                     for (px, label) in [
                         (1, "Максимальная (шаг 1 px)"),
@@ -210,7 +223,7 @@ impl Menu {
             for f in [60, 120, 144, 165, 240] {
                 self.item(fps, &format!("{f} Гц"), s.fps == f, Action::Fps(f));
             }
-            if !matches!(s.mode, Mode::Monkey | Mode::Kitty) {
+            if !matches!(s.mode, Mode::Monkey | Mode::Kitty | Mode::Strobe) {
                 self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
                 let latency = self.group(root, w!("Компенсация задержки"));
                 let current = s.latency_compensation_ms.round_ties_even() as i32;

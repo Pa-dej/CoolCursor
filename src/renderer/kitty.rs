@@ -1,17 +1,18 @@
-//! A fast-moving tip stretches away from a slower tail. The midpoint
-//! follows at a third rate so a direction change bends the stroke.
+//! The tail follows the sampled path. Decay acts on distance along the
+//! path, so a long decay cannot pull a circular gesture toward its centre.
 use super::{Frame, Point, Rect, Settings, Surface, over, trail_color};
 
 #[derive(Default)]
 pub(super) struct Kitty {
     active: Option<Stroke>,
+    path: Vec<Point>,
 }
 
 struct Stroke {
-    tail: Point,
-    bend: Point,
+    remaining: f64,
     updated: f64,
     triggered: f64,
+    last_report: f64,
 }
 
 impl Kitty {
@@ -23,26 +24,28 @@ impl Kitty {
         out: &'a mut Surface,
     ) -> Option<Frame<'a>> {
         let head = *points.last()?;
-        // Use a fixed window, not distance per frame. A 240 Hz display
-        // should trigger at the same mouse speed as a 60 Hz display.
-        let cutoff = head.t - 16.;
-        let old = points.partition_point(|p| p.t <= cutoff);
-        points.drain(..old.saturating_sub(1));
-        let origin = points[0];
+        let start = points
+            .partition_point(|p| p.t <= head.t - 16.)
+            .saturating_sub(1);
         let threshold = s.kitty_threshold_px as f64;
         let decay = s.kitty_decay_ms as f64;
-        // At the minimum 30 Hz a jump can wait up to 33.3 ms for a frame.
-        if now - head.t <= 34. && origin.dist(head) >= threshold {
-            self.active
-                .get_or_insert(Stroke {
-                    tail: origin,
-                    bend: origin,
-                    updated: now,
-                    triggered: head.t,
-                })
-                .triggered = head.t;
+        let fast = now - head.t <= 34. && points[start].dist(head) >= threshold;
+        if self.active.is_none() {
+            points.drain(..start);
+            if !fast {
+                return None;
+            }
+            self.active = Some(Stroke {
+                remaining: 0.,
+                updated: now,
+                triggered: head.t,
+                last_report: points[0].t,
+            });
         }
         let stroke = self.active.as_mut()?;
+        if fast {
+            stroke.triggered = head.t;
+        }
         let age = now - stroke.triggered;
         if age >= decay || s.intensity == 0. {
             self.active = None;
@@ -50,11 +53,14 @@ impl Kitty {
         }
         let dt = (now - stroke.updated).max(0.);
         stroke.updated = now;
-        stroke.tail = stroke.tail.lerp(head, 1. - (-4.6 * dt / decay).exp());
-        stroke.bend = stroke.bend.lerp(head, 1. - (-11. * dt / decay).exp());
-        let tail = stroke.tail;
-        let bend = stroke.bend;
-        let length = tail.dist(bend) + bend.dist(head);
+        let old = points.partition_point(|p| p.t <= stroke.last_report);
+        let moved: f64 = points[old.saturating_sub(1)..]
+            .windows(2)
+            .map(|w| w[0].dist(w[1]))
+            .sum();
+        stroke.last_report = head.t;
+        stroke.remaining = stroke.remaining * (-4.6 * dt / decay).exp() + moved;
+        let length = stroke.remaining;
         if length < 0.75 {
             self.active = None;
             return None;
@@ -63,10 +69,32 @@ impl Kitty {
         if opacity < 1. / 128. {
             return None;
         }
+        // Walk back from the tip and cut only the final segment. Keep the
+        // threshold window even when the animated part has become shorter.
         let radius = s.trail_width as f64;
         let pad = radius as i32 + 2;
         let mut bounds = Rect::default();
-        for p in [tail, bend, head] {
+        let mut distance = 0.;
+        let mut keep = 0;
+        self.path.clear();
+        self.path.push(Point { t: 1., ..head });
+        for i in (0..points.len() - 1).rev() {
+            let (a, b) = (points[i + 1], points[i]);
+            let len = a.dist(b);
+            let step = (length - distance).min(len);
+            distance += step;
+            let p = a.lerp(b, step / len);
+            self.path.push(Point {
+                t: 1. - distance / length,
+                ..p
+            });
+            if distance >= length {
+                keep = i;
+                break;
+            }
+        }
+        points.drain(..keep.min(start));
+        for p in &self.path {
             let size = (2 * pad + 1) as usize;
             bounds.include(
                 p.x.floor() as i32 - pad,
@@ -77,23 +105,32 @@ impl Kitty {
         }
         out.clear(bounds)?;
         let color = trail_color(&s.trail_color);
-        // Short segments keep work proportional to stroke length, even
-        // for diagonal jumps. Use maximum coverage at joins to avoid bands.
-        let steps = (length / 6.).ceil().clamp(2., 1024.) as usize;
-        let mut a = tail;
-        for i in 1..=steps {
-            let u = i as f64 / steps as f64;
-            let b = tail.lerp(bend, u).lerp(bend.lerp(head, u), u);
-            let radius_at = |f: f64| 0.5 + (radius - 0.5) * f;
-            let start = (i - 1) as f64 / steps as f64;
-            out.stroke(a, b, radius_at(start), radius_at(u), |dst, t, edge| {
-                let f = start + (u - start) * t;
-                let weight = (64. * opacity * edge * (0.15 + 0.85 * f)).round() as u32;
-                let mut pixel = 0;
-                over(&mut pixel, color, weight);
-                *dst = (*dst).max(pixel);
-            });
-            a = b;
+        let radius_at = |f: f64| 0.5 + (radius - 0.5) * f;
+        for pair in self.path.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            // Bound rasterization work for large diagonal jumps.
+            let steps = (a.dist(b) / 8.).ceil().clamp(1., 1024.) as usize;
+            let mut from = a;
+            for i in 1..=steps {
+                let to = a.lerp(b, i as f64 / steps as f64);
+                out.stroke(
+                    from,
+                    to,
+                    radius_at(from.t),
+                    radius_at(to.t),
+                    |dst, t, edge| {
+                        let f = from.t + (to.t - from.t) * t;
+                        let mut pixel = 0;
+                        over(
+                            &mut pixel,
+                            color,
+                            (64. * opacity * edge * (0.15 + 0.85 * f)).round() as u32,
+                        );
+                        *dst = (*dst).max(pixel);
+                    },
+                );
+                from = to;
+            }
         }
         Some(out.frame())
     }
@@ -153,6 +190,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn arc_stays_on_the_sampled_circle() {
+        for hz in [60., 144., 240.] {
+            let mut effect = super::Kitty::default();
+            let mut out = super::Surface::default();
+            let mut points = Vec::new();
+            let s = Settings {
+                kitty_decay_ms: 400,
+                ..settings()
+            };
+            let mut next = 0.;
+            for i in 0..=600 {
+                let t = i as f64;
+                let angle = t * 0.015;
+                points.push(super::Point {
+                    x: 160. * angle.cos(),
+                    y: 160. * angle.sin(),
+                    t,
+                });
+                if t >= next {
+                    effect.render(&mut points, t, &s, &mut out);
+                    next += 1000. / hz;
+                }
+            }
+            assert!(effect.path.len() > 50);
+            for p in &effect.path {
+                assert!((p.x.hypot(p.y) - 160.).abs() < 0.01);
+            }
+        }
+    }
     #[test]
     fn vertical_turn_follows_new_tip() {
         let mut r = Renderer::default();

@@ -1,4 +1,5 @@
 mod kitty;
+mod strobe;
 use crate::platform::Sprite;
 use crate::settings::{Mode, Settings};
 
@@ -331,6 +332,7 @@ impl Surface {
 #[derive(Default)]
 pub struct Renderer {
     kitty: kitty::Kitty,
+    strobe: strobe::Strobe,
     points: Vec<Point>,
     path: Vec<Point>,
     ghosts: Vec<Point>,
@@ -370,6 +372,12 @@ impl Renderer {
         } else {
             s.latency_compensation_ms
         };
+        if s.mode == Mode::Strobe {
+            return self
+                .strobe
+                .render(&mut self.points, now, s, &mut self.output)
+                .map(|frame| frame.centered(sp));
+        }
         if s.mode == Mode::Kitty {
             return self
                 .kitty
@@ -462,7 +470,7 @@ impl Renderer {
                 walk(&self.path, step, step, &mut self.ghosts);
                 self.ghosts.retain(|p| p.t >= now - duration);
             }
-            Mode::Monkey | Mode::Kitty => return None,
+            Mode::Monkey | Mode::Kitty | Mode::Strobe => return None,
             Mode::Phosphor => {
                 // The preview uses a copy of the spacing phase.
                 walk(&self.path, self.carry, spacing, &mut self.ghosts);

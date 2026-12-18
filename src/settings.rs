@@ -9,6 +9,7 @@ pub enum Mode {
     Phosphor,
     Monkey,
     Kitty,
+    Strobe,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FullscreenPause {
@@ -24,6 +25,7 @@ pub struct Settings {
     pub mode: Mode,
     pub duration_ms: i32,
     pub intensity: f64,
+    pub strobe_interval_ms: i32,
     pub kitty_threshold_px: i32,
     pub kitty_decay_ms: i32,
     pub monkey_strength: i32,
@@ -43,6 +45,7 @@ impl Default for Settings {
             mode: Mode::Phosphor,
             duration_ms: 300,
             intensity: 0.4,
+            strobe_interval_ms: 16,
             kitty_threshold_px: 20,
             kitty_decay_ms: 180,
             monkey_strength: 50,
@@ -85,7 +88,15 @@ impl Settings {
         for (name, variants) in [
             (
                 "Mode",
-                &["MotionBlur", "Trail", "Phosphor", "Monkey", "Kitty"][..],
+                &[
+                    "MotionBlur",
+                    "Trail",
+                    "Phosphor",
+                    "Monkey",
+                    "Phosphor", // Legacy mode 4 was the software pointer.
+                    "Kitty",
+                    "Strobe",
+                ][..],
             ),
             ("FullscreenPause", &["Off", "Exclusive", "Any"][..]),
         ] {
@@ -95,14 +106,8 @@ impl Settings {
                 None => value.as_i64()?.to_string(),
             };
             // Preserve the user's other preferences when loading the retired mode.
-            if name == "Mode"
-                && (label.eq_ignore_ascii_case("Software") || label.parse::<usize>() == Ok(4))
-            {
+            if name == "Mode" && label.eq_ignore_ascii_case("Software") {
                 *value = Value::from("Phosphor");
-                continue;
-            }
-            if name == "Mode" && label == "5" {
-                *value = Value::from("Kitty");
                 continue;
             }
             let index = variants
@@ -112,6 +117,7 @@ impl Settings {
             *value = Value::from(*variants.get(index)?);
         }
         let mut s: Self = json::from_value(canonical).ok()?;
+        s.strobe_interval_ms = s.strobe_interval_ms.clamp(6, 50);
         s.kitty_threshold_px = s.kitty_threshold_px.clamp(1, 500);
         s.kitty_decay_ms = s.kitty_decay_ms.clamp(40, 1000);
         s.monkey_strength = s.monkey_strength.clamp(0, 300);
@@ -168,6 +174,14 @@ mod tests {
             assert!(!s.enabled);
             assert!(!json::to_string(&s).unwrap().contains("Software"));
         }
+    }
+    #[test]
+    fn strobe_does_not_reassign_legacy_modes() {
+        assert_eq!(Settings::parse(r#"{"Mode":5}"#).unwrap().mode, Mode::Kitty);
+        let s = Settings::parse(r#"{"Mode":6,"StrobeIntervalMs":12}"#).unwrap();
+        assert_eq!(s.mode, Mode::Strobe);
+        assert_eq!(s.strobe_interval_ms, 12);
+        assert_eq!(Settings::parse(&json::to_string(&s).unwrap()), Some(s));
     }
     #[test]
     fn kitty_settings_round_trip() {
