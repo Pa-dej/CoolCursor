@@ -1,92 +1,46 @@
 @echo off
-chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-
-rem ------------------------------------------------------------------
-rem  build.bat            - ОСНОВНАЯ сборка: uiAccess + подпись + установка в
-rem                         C:\Program Files\CoolCursor и запуск (рисует поверх меню
-rem                         Пуск; один UAC-запрос на установку, сама программа без прав)
-rem  build.bat portable   - обычная сборка без uiAccess (bin\Release, запуск откуда угодно)
-rem  build.bat run        - portable-сборка и запуск
-rem  build.bat publish    - однофайловый portable exe в bin\publish (без слоя над Пуском)
-rem  build.bat package    - ПАКЕТ ДЛЯ ДРУГА: dist\CoolCursor-Setup.zip — self-contained
-rem                         сборка (.NET внутри) + install.bat, который у него создаст свой
-rem                         сертификат, подпишет, поставит в Program Files и в автозапуск
-rem  build.bat uninstall  - убрать uiAccess-установку и сертификат
-rem  build.bat clean      - удалить bin и obj
-rem ------------------------------------------------------------------
-
-set MODE=%~1
-if "%MODE%"=="" set MODE=uiaccess
-
-rem PowerShell по полному пути — у некоторых PATH подрезан и 'powershell' не находится
 set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
-if not exist "%PS%" (
-    where pwsh >nul 2>nul && set "PS=pwsh" || (
-        echo [!] PowerShell не найден: %PS%
-        exit /b 1
-    )
-)
+if "%~1"=="" goto uiaccess
+if /i "%~1"=="build" goto uiaccess
+if /i "%~1"=="uiaccess" goto uiaccess
+if /i "%~1"=="uninstall" goto uninstall
+if /i "%~1"=="clean" goto clean
+if /i "%~1"=="package" goto package
+if /i "%~1"=="run" goto run
+if /i "%~1"=="portable" goto portable
+if /i "%~1"=="publish" goto publish
+echo build.bat [portable^|run^|publish^|package^|uiaccess^|uninstall^|clean]
+if /i "%~1"=="help" exit /b 0
+exit /b 1
 
-where dotnet >nul 2>nul || (
-    echo [!] dotnet не найден. Установи .NET SDK: https://dotnet.microsoft.com/download
-    exit /b 1
-)
-
-if /i "%MODE%"=="build"     goto :uiaccess
-if /i "%MODE%"=="portable"  goto :build
-if /i "%MODE%"=="run"       goto :run
-if /i "%MODE%"=="publish"   goto :publish
-if /i "%MODE%"=="package"   goto :package
-if /i "%MODE%"=="uiaccess"  goto :uiaccess
-if /i "%MODE%"=="uninstall" goto :uninstall
-if /i "%MODE%"=="clean"     goto :clean
-if /i "%MODE%"=="help"      goto :help
-echo [!] Неизвестная команда: %MODE%
-goto :help
-
-:build
-echo == dotnet build -c Release
-dotnet build -c Release --nologo
-if errorlevel 1 exit /b 1
-echo.
-echo OK: bin\Release\net10.0-windows\CoolCursor.exe
-exit /b 0
+:portable
+cargo build --locked --release --target-dir target
+exit /b %errorlevel%
 
 :run
-call :build || exit /b 1
-taskkill /im CoolCursor.exe /f >nul 2>nul
-start "" "bin\Release\net10.0-windows\CoolCursor.exe"
+call :portable || exit /b 1
+start "" "target\release\CoolCursor.exe"
 exit /b 0
 
 :publish
-echo == dotnet publish (single file, win-x64, framework-dependent)
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o bin\publish --nologo
-if errorlevel 1 exit /b 1
-echo.
-echo OK: bin\publish\CoolCursor.exe
-exit /b 0
+call :portable || exit /b 1
+if not exist bin\publish mkdir bin\publish
+copy /y target\release\CoolCursor.exe bin\publish\CoolCursor.exe
+exit /b %errorlevel%
 
 :package
-set "DIST=dist\CoolCursor-Setup"
-if exist dist rmdir /s /q dist
-echo == dotnet publish (self-contained, single file, uiAccess manifest)
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:UiAccess=true -o "%DIST%\app" --nologo
-if errorlevel 1 exit /b 1
-del /q "%DIST%\app\*.pdb" >nul 2>nul
-rem install.bat = шаблон-заголовок + PowerShell-скрипт установки в хвосте (один файл, без .ps1)
-copy /b package\install.bat + install-uiaccess.ps1 "%DIST%\install.bat" >nul
-copy /y package\uninstall.bat "%DIST%\" >nul
-copy /y package\README.txt "%DIST%\" >nul
-"%PS%" -NoProfile -Command "Compress-Archive -Path '%DIST%\*' -DestinationPath 'dist\CoolCursor-Setup.zip' -Force"
-if errorlevel 1 exit /b 1
-echo.
-echo OK: dist\CoolCursor-Setup.zip  ^(внутри: app\, install.bat, uninstall.bat, README.txt^)
-exit /b 0
+cargo build --locked --release --features uiaccess --target-dir target\uiaccess || exit /b 1
+set "DIST=target\bundle"
+if not exist "%DIST%\app" mkdir "%DIST%\app"
+copy /y target\uiaccess\release\CoolCursor.exe "%DIST%\app\CoolCursor.exe" || exit /b 1
+copy /y /b package\install.bat+install-uiaccess.ps1 "%DIST%\install.bat" || exit /b 1
+if not exist dist mkdir dist
+"%PS%" -NoProfile -Command "Compress-Archive -Path '%DIST%\app','%DIST%\install.bat','package\uninstall.bat','package\README.txt' -DestinationPath 'dist\CoolCursor-Setup.zip' -Force"
+exit /b %errorlevel%
 
 :uiaccess
-echo == uiAccess-сборка, подпись и установка в Program Files
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-uiaccess.ps1"
 exit /b %errorlevel%
 
@@ -95,19 +49,5 @@ exit /b %errorlevel%
 exit /b %errorlevel%
 
 :clean
-if exist bin rmdir /s /q bin
-if exist obj rmdir /s /q obj
-echo OK: bin и obj удалены
-exit /b 0
-
-:help
-echo.
-echo   build.bat            uiAccess-сборка + подпись + установка в Program Files + запуск
-echo   build.bat portable   обычная сборка без uiAccess (bin\Release\net10.0-windows)
-echo   build.bat run        portable-сборка и запуск
-echo   build.bat publish    однофайловый portable exe в bin\publish
-echo   build.bat package    пакет для друга: dist\CoolCursor-Setup.zip
-echo   build.bat uninstall  удалить uiAccess-установку и сертификат
-echo   build.bat clean      удалить bin и obj
-echo.
-exit /b 0
+cargo clean --target-dir target
+exit /b %errorlevel%

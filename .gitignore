@@ -1,5 +1,6 @@
-bin/
-obj/
-*.user
+/target/
+/bin/
+/obj/
+/dist/
 .vs/
-dist/
+*.user

@@ -7,7 +7,7 @@
   uiAccess=true, а такие exe Windows запускает только подписанными и из защищённой папки.
 
   Режимы:
-    .\install-uiaccess.ps1                      собрать проект (dotnet publish -p:UiAccess=true) и установить
+    .\install-uiaccess.ps1                      собрать проект (cargo build --release --features uiaccess) и установить
     .\install-uiaccess.ps1 -Prebuilt <папка>    установить уже собранные файлы (пакет для друга, SDK не нужен)
     .\install-uiaccess.ps1 -Autostart           дополнительно включить запуск вместе с Windows
     .\install-uiaccess.ps1 -Uninstall           удалить программу, автозапуск и сертификат
@@ -83,16 +83,16 @@ if ($Prebuilt) {
     if (-not (Test-Path (Join-Path $out 'CoolCursor.exe'))) { throw "В папке $out нет CoolCursor.exe" }
     Write-Host ">> Устанавливаю готовую сборку из $out" -ForegroundColor Cyan
 } else {
-    $out = Join-Path $root 'bin\uiaccess'
-    Write-Host '>> dotnet publish (UiAccess=true)...' -ForegroundColor Cyan
-    dotnet publish (Join-Path $root 'CoolCursor.csproj') -c Release -r win-x64 --self-contained false -p:UiAccess=true -o $out
+    $out = Join-Path $root 'target\uiaccess\release'
+    Write-Host '>> cargo build --release --features uiaccess...' -ForegroundColor Cyan
+    cargo build --manifest-path (Join-Path $root "Cargo.toml") --target-dir (Join-Path $root "target\uiaccess") --release --locked --features uiaccess
     if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
 }
 
 # 1b. Проверяем, что в exe действительно есть манифест с uiAccess="true"
 $exeText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path $out 'CoolCursor.exe')))
 if ($exeText -notmatch 'uiAccess="true"') {
-    throw 'В exe нет манифеста с uiAccess="true" (сборка не подхватила -p:UiAccess=true). Попробуй build.bat clean и снова build.bat.'
+    throw 'В exe нет манифеста с uiAccess="true" (сборка не подхватила --features uiaccess). Попробуй build.bat clean и снова build.bat.'
 }
 Write-Host '   манифест uiAccess=true: OK' -ForegroundColor DarkGray
 
@@ -118,16 +118,14 @@ Remove-Item $cer -ErrorAction SilentlyContinue
 # 4. Установка в Program Files и подпись уже на месте
 Write-Host ">> Копирую в $dest..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item (Join-Path $out '*') $dest -Recurse -Force
+Copy-Item (Join-Path $out 'CoolCursor.exe') $dest -Force
 
 Write-Host '>> Подписываю...' -ForegroundColor Cyan
-foreach ($f in Get-ChildItem $dest -Include *.exe, *.dll -Recurse) {
-    $sig = Set-AuthenticodeSignature -FilePath $f.FullName -Certificate $cert -HashAlgorithm SHA256
-    if ($sig.Status -ne 'Valid') { throw "Не удалось подписать $($f.Name): $($sig.StatusMessage)" }
-}
+$exe = Join-Path $dest 'CoolCursor.exe'
+$sig = Set-AuthenticodeSignature -FilePath $exe -Certificate $cert -HashAlgorithm SHA256
+if ($sig.Status -ne 'Valid') { throw "Не удалось подписать CoolCursor.exe. $($sig.StatusMessage)" }
 
 # 5. Автозапуск: включаем по просьбе, а если уже был — перенацеливаем на новый exe
-$exe = Join-Path $dest 'CoolCursor.exe'
 $run = Get-ItemProperty $runKey -Name CoolCursor -ErrorAction SilentlyContinue
 if ($Autostart -or $run) {
     if (-not (Test-Path $runKey)) { New-Item $runKey -Force | Out-Null }
