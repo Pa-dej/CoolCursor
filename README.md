@@ -38,7 +38,7 @@ cargo run --release --locked
 | --- | --- |
 | `build.bat portable` | Собирает `target\release\CoolCursor.exe` |
 | `build.bat run` | Собирает и запускает portable-версию |
-| `build.bat publish` | Копирует portable-версию в `bin\publish` |
+| `build.bat publish` | Копирует portable-версию в `dist\publish` |
 | `build.bat package` | Создаёт `dist\CoolCursor-Setup.zip` с установщиком |
 | `build.bat clean` | Очищает каталог `target` |
 

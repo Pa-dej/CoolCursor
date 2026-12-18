@@ -26,8 +26,8 @@ exit /b 0
 
 :publish
 call :portable || exit /b 1
-if not exist bin\publish mkdir bin\publish
-copy /y target\release\CoolCursor.exe bin\publish\CoolCursor.exe
+if not exist dist\publish mkdir dist\publish
+copy /y target\release\CoolCursor.exe dist\publish\CoolCursor.exe
 exit /b %errorlevel%
 
 :package
