@@ -1,27 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 290" width="960" height="290" role="img" aria-label="Движение по дуге. Слева шлейф срезает поворот, в центре он повторяет путь, справа штрихи разделены равными интервалами времени.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 290" width="960" height="290" role="img" aria-label="Cursor moving along an arc. The original trail cuts the corner, the revised trail follows the arc, and Strobe marks equal time intervals.">
 <rect width="960" height="290" rx="15" fill="#101826"/>
 <g font-family="Segoe UI, sans-serif" fill="#edf4fa">
 <g transform="translate(0 0)">
-<text x="160" y="38" text-anchor="middle" font-size="19">Kitty до правки</text>
+<text x="160" y="38" text-anchor="middle" font-size="19">Original Kitty</text>
 <g transform="translate(138 209) scale(.77)" fill="none" stroke-linecap="round">
 <path d="M-130.1 -93.2 A160 160 0 0 1 151.9 50.3" stroke="#668099" stroke-width="2" stroke-dasharray="4 6"/>
 <path d="M61.6 -75.4 Q125.3 -63.5 160 0" stroke="#ff9670" stroke-width="11"/>
 <circle cx="61.6" cy="-75.4" r="6" fill="#ff9670"/>
 <circle cx="160" cy="0" r="8" fill="#fff" stroke="#101826" stroke-width="2"/>
 </g>
-<text x="160" y="266" text-anchor="middle" font-size="15" fill="#b4c5db">Хвост внутри на 63 px</text>
+<text x="160" y="266" text-anchor="middle" font-size="15" fill="#b4c5db">Tail cuts inward by 63 px</text>
 </g>
 <g transform="translate(320 0)">
-<text x="160" y="38" text-anchor="middle" font-size="19">Kitty по траектории</text>
+<text x="160" y="38" text-anchor="middle" font-size="19">Kitty on the recorded path</text>
 <g transform="translate(138 209) scale(.77)" fill="none" stroke-linecap="round">
 <path d="M-130.1 -93.2 A160 160 0 0 1 151.9 50.3" stroke="#668099" stroke-width="2" stroke-dasharray="4 6"/>
 <path d="M37.1 -155.6 A160 160 0 0 1 160 0" stroke="#64d9c4" stroke-width="11"/>
 <circle cx="160" cy="0" r="8" fill="#fff" stroke="#101826" stroke-width="2"/>
 </g>
-<text x="160" y="266" text-anchor="middle" font-size="15" fill="#b4c5db">Хвост на дуге</text>
+<text x="160" y="266" text-anchor="middle" font-size="15" fill="#b4c5db">Tail follows the arc</text>
 </g>
 <g transform="translate(640 0)">
-<text x="160" y="38" text-anchor="middle" font-size="19">Стробоскоп · 16 мс</text>
+<text x="160" y="38" text-anchor="middle" font-size="19">Strobe · 16 ms</text>
 <g transform="translate(138 209) scale(.77)" fill="none" stroke-linecap="round">
 <path d="M-130.1 -93.2 A160 160 0 0 1 151.9 50.3" stroke="#668099" stroke-width="2" stroke-dasharray="4 6"/>
 <path d="M159.9 -5.4 L159.9 5.4" stroke="#94ceff" stroke-width="10" opacity="1.00"/>
@@ -36,5 +36,5 @@
 <path d="M-93.4 -129.9 L-84.3 -136.0" stroke="#94ceff" stroke-width="6" opacity="0.23"/>
 <circle cx="160" cy="0" r="8" fill="#fff" stroke="#101826" stroke-width="2"/>
 </g>
-<text x="160" y="266" text-anchor="middle" font-size="15" fill="#b4c5db">Между метками 38,4 px</text>
+<text x="160" y="266" text-anchor="middle" font-size="15" fill="#b4c5db">38.4 px between marks</text>
 </g></g></svg>

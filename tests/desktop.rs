@@ -11,6 +11,34 @@ use windows_sys::{
 };
 
 struct App(Child);
+
+#[test]
+fn both_taskbar_themes_have_icon_resources() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{Foundation::FreeLibrary, System::LibraryLoader::*};
+    let path: Vec<_> = std::ffi::OsStr::new(env!("CARGO_BIN_EXE_CoolCursor"))
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: map the built executable as data only. LoadImageW creates
+    // owned icons which are released before unloading the resources.
+    unsafe {
+        let module = LoadLibraryExW(
+            path.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE,
+        );
+        assert!(!module.is_null());
+        for id in [101usize, 102] {
+            for size in [16, 32, 256] {
+                let handle = LoadImageW(module, id as PCWSTR, IMAGE_ICON, size, size, 0);
+                assert!(!handle.is_null(), "missing icon group {id} at {size}px");
+                DestroyIcon(handle);
+            }
+        }
+        FreeLibrary(module);
+    }
+}
 impl Drop for App {
     fn drop(&mut self) {
         if matches!(self.0.try_wait(), Ok(None)) {
@@ -73,6 +101,7 @@ fn toggle_and_quit() {
             GetWindowLongW(render, GWL_EXSTYLE) as u32 & required,
             required
         );
+        assert_ne!(PostMessageW(tray, WM_THEMECHANGED, 0, 0), 0);
         assert_ne!(
             PostMessageW(tray, WM_APP + 1, 1, WM_LBUTTONDBLCLK as isize),
             0

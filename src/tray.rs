@@ -133,42 +133,42 @@ impl Menu {
             if root.is_null() {
                 return None;
             }
-            self.item(root, "Включено", s.enabled, Action::Toggle);
+            self.item(root, "Enabled", s.enabled, Action::Toggle);
             AppendMenuW(root, MF_SEPARATOR, 0, null());
-            let mode = self.group(root, w!("Режим"));
+            let mode = self.group(root, w!("Mode"));
             for (value, label) in [
-                (Mode::Phosphor, "Motion blur (фосфор)"),
-                (Mode::MotionBlur, "Motion blur (классический)"),
-                (Mode::Trail, "Плавный шлейф"),
+                (Mode::Phosphor, "Phosphor"),
+                (Mode::MotionBlur, "Classic Motion Blur"),
+                (Mode::Trail, "Ribbon"),
                 (Mode::Monkey, "Monkey Motion Blur"),
-                (Mode::Kitty, "Kitty (при рывках)"),
-                (Mode::Strobe, "Стробоскоп"),
+                (Mode::Kitty, "Kitty (fast movements)"),
+                (Mode::Strobe, "Strobe"),
             ] {
                 self.item(mode, label, s.mode == value, Action::Mode(value));
             }
             if s.mode == Mode::Monkey {
-                let strength = self.group(root, w!("Интенсивность Monkey"));
+                let strength = self.group(root, w!("Monkey strength"));
                 for p in [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300] {
                     self.item(
                         strength,
-                        &format!("{p} %"),
+                        &format!("{p}%"),
                         s.monkey_strength == p,
                         Action::MonkeyStrength(p),
                     );
                 }
             } else {
                 if s.mode == Mode::Strobe {
-                    let interval = self.group(root, w!("Интервал меток"));
+                    let interval = self.group(root, w!("Mark interval"));
                     for ms in [8, 12, 16, 20, 24, 32] {
                         self.item(
                             interval,
-                            &format!("{ms} мс"),
+                            &format!("{ms} ms"),
                             s.strobe_interval_ms == ms,
                             Action::StrobeInterval(ms),
                         );
                     }
                 } else if s.mode == Mode::Kitty {
-                    let threshold = self.group(root, w!("Порог рывка за 16 мс"));
+                    let threshold = self.group(root, w!("Movement threshold per 16 ms"));
                     for px in [8, 12, 20, 32, 48, 64] {
                         self.item(
                             threshold,
@@ -177,75 +177,77 @@ impl Menu {
                             Action::KittyThreshold(px),
                         );
                     }
-                    let decay = self.group(root, w!("Затухание Kitty"));
+                    let decay = self.group(root, w!("Kitty decay"));
                     for ms in [80, 120, 180, 240, 320, 400] {
                         self.item(
                             decay,
-                            &format!("{ms} мс"),
+                            &format!("{ms} ms"),
                             s.kitty_decay_ms == ms,
                             Action::KittyDecay(ms),
                         );
                     }
                 } else {
-                    let dur = self.group(root, w!("Длина шлейфа"));
+                    let dur = self.group(root, w!("Trail duration"));
                     for ms in [50, 70, 90, 120, 160, 220, 300] {
                         self.item(
                             dur,
-                            &format!("{ms} мс"),
+                            &format!("{ms} ms"),
                             s.duration_ms == ms,
                             Action::Duration(ms),
                         );
                     }
                 }
-                let intensity = self.group(root, w!("Интенсивность"));
+                let intensity = self.group(root, w!("Intensity"));
                 for p in [25, 40, 60, 80, 100] {
                     self.item(
                         intensity,
-                        &format!("{p} %"),
+                        &format!("{p}%"),
                         (s.intensity * 100.0).round_ties_even() as i32 == p,
                         Action::Intensity(p),
                     );
                 }
                 if !matches!(s.mode, Mode::Kitty | Mode::Strobe) {
-                    let spacing = self.group(root, w!("Плотность blur"));
+                    let spacing = self.group(root, w!("Blur density"));
                     for (px, label) in [
-                        (1, "Максимальная (шаг 1 px)"),
-                        (2, "Высокая (2 px)"),
-                        (4, "Средняя (4 px)"),
-                        (8, "Низкая (8 px)"),
+                        (1, "Maximum (1 px)"),
+                        (2, "High (2 px)"),
+                        (4, "Medium (4 px)"),
+                        (8, "Low (8 px)"),
                     ] {
                         self.item(spacing, label, s.spacing_px == px, Action::Spacing(px));
                     }
                 }
             }
-            let fps = self.group(root, w!("Частота кадров"));
-            self.item(fps, "Авто (как у монитора)", s.fps == 0, Action::Fps(0));
+            let fps = self.group(root, w!("Frame rate"));
+            self.item(
+                fps,
+                "Auto (display refresh rate)",
+                s.fps == 0,
+                Action::Fps(0),
+            );
             for f in [60, 120, 144, 165, 240] {
-                self.item(fps, &format!("{f} Гц"), s.fps == f, Action::Fps(f));
+                self.item(fps, &format!("{f} Hz"), s.fps == f, Action::Fps(f));
             }
             if !matches!(s.mode, Mode::Monkey | Mode::Kitty | Mode::Strobe) {
-                self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
-                let latency = self.group(root, w!("Компенсация задержки"));
+                self.item(root, "Path smoothing", s.smoothing, Action::Smooth);
+                let latency = self.group(root, w!("Latency compensation"));
                 let current = s.latency_compensation_ms.round_ties_even() as i32;
-                self.item(latency, "Выкл", current == 0, Action::Latency(0));
-                self.item(latency, "Авто (1 кадр)", current < 0, Action::Latency(-1));
+                self.item(latency, "Off", current == 0, Action::Latency(0));
+                self.item(latency, "Auto (1 frame)", current < 0, Action::Latency(-1));
                 for ms in [4, 8, 12, 16, 24] {
                     self.item(
                         latency,
-                        &format!("{ms} мс"),
+                        &format!("{ms} ms"),
                         current == ms,
                         Action::Latency(ms),
                     );
                 }
             }
-            let pause = self.group(root, w!("Пауза в полноэкранных приложениях"));
+            let pause = self.group(root, w!("Pause in full screen"));
             for (value, label) in [
-                (
-                    FullscreenPause::Any,
-                    "Полноэкранное окно в фокусе (рекомендуется)",
-                ),
-                (FullscreenPause::Exclusive, "Только эксклюзивный D3D"),
-                (FullscreenPause::Off, "Никогда"),
+                (FullscreenPause::Any, "Any full-screen window (recommended)"),
+                (FullscreenPause::Exclusive, "Exclusive Direct3D only"),
+                (FullscreenPause::Off, "Never"),
             ] {
                 self.item(
                     pause,
@@ -255,15 +257,10 @@ impl Menu {
                 );
             }
             AppendMenuW(root, MF_SEPARATOR, 0, null());
-            self.item(
-                root,
-                "Запускать вместе с Windows",
-                autostart(),
-                Action::Autostart,
-            );
-            self.item(root, "Открыть settings.json", false, Action::Open);
+            self.item(root, "Start with Windows", autostart(), Action::Autostart);
+            self.item(root, "Open settings.json", false, Action::Open);
             AppendMenuW(root, MF_SEPARATOR, 0, null());
-            self.item(root, "Выход", false, Action::Exit);
+            self.item(root, "Exit", false, Action::Exit);
             let mut p = POINT::default();
             GetCursorPos(&mut p);
             SetForegroundWindow(hwnd);
@@ -283,54 +280,56 @@ impl Menu {
     }
 }
 
-fn icon(instance: HINSTANCE) -> HICON {
-    // Sample the original seven-point arrow and its blue trail, bottom row first.
-    fn arrow(x: i32, y: i32) -> bool {
-        if !(0..=20).contains(&y) {
-            return false;
-        }
-        if y <= 12 {
-            return x >= 0 && x * 12 <= y * 13;
-        }
-        (x >= 0 && x <= 17 - y) || ((2 * x - y + 4).abs() <= 3 && x <= 10)
-    }
-    let mut bitmap = [0u32; 32 * 32];
-    let mut mask = [0xffu8; 128];
-    for y in 0..32 {
-        for x in 0..32 {
-            let mut pixel = 0;
-            for i in (1..=4).rev() {
-                if arrow(x - 6 + 2 * i, y - 6 - i) {
-                    let a = 40 + (4 - i as u32) * 35;
-                    pixel = a << 24 | (a * 70 / 255) << 16 | (a * 150 / 255) << 8 | a;
-                }
-            }
-            if arrow(x - 8, y - 8) {
-                pixel = 0xffffffff;
-            } else if [(-1, 0), (1, 0), (0, -1), (0, 1)]
-                .into_iter()
-                .any(|(dx, dy)| arrow(x - 8 + dx, y - 8 + dy))
-            {
-                pixel = 0xff000000;
-            }
-            let offset = ((31 - y) * 32 + x) as usize;
-            bitmap[offset] = pixel;
-            if pixel != 0 {
-                mask[offset / 8] &= !(0x80 >> (offset % 8));
-            }
-        }
-    }
-    // SAFETY: Both planes contain exactly 32 aligned rows of 32 pixels.
-    unsafe {
-        CreateIcon(
-            instance,
-            32,
-            32,
-            1,
-            32,
-            mask.as_ptr(),
-            bitmap.as_ptr().cast(),
+fn light_taskbar() -> bool {
+    let mut light = 1u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: only a DWORD can be written to the supplied four-byte buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut light).cast(),
+            &mut size,
         )
+    };
+    status != ERROR_SUCCESS || light != 0
+}
+
+fn icon(light: bool) -> HICON {
+    // IDs match the two RT_GROUP_ICON resources generated in build.rs.
+    let id = if light { 101usize } else { 102 };
+    // SAFETY: LoadImageW accepts integer resource IDs. No LR_SHARED flag,
+    // so the caller must release the returned icon with DestroyIcon.
+    unsafe {
+        LoadImageW(
+            GetModuleHandleW(null()),
+            id as PCWSTR,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            0,
+        )
+    }
+}
+
+fn refresh_icon(data: &mut NOTIFYICONDATAW) {
+    let next = icon(light_taskbar());
+    if next.is_null() {
+        return;
+    }
+    let old = std::mem::replace(&mut data.hIcon, next);
+    // SAFETY: the shell copies the image synchronously. Retain the current
+    // handle if the requested update fails.
+    unsafe {
+        if Shell_NotifyIconW(NIM_MODIFY, data) != 0 {
+            DestroyIcon(old);
+        } else {
+            data.hIcon = old;
+            DestroyIcon(next);
+        }
     }
 }
 
@@ -372,7 +371,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 PostMessageW(hwnd, EVENT, w, l);
                 0
             }
-            WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED => {
+            WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
                 PostMessageW(hwnd, REFRESH, 0, 0);
                 0
             }
@@ -392,7 +391,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
 fn message_loop(
     mut s: Settings,
     update: Sender<Settings>,
-    data: &NOTIFYICONDATAW,
+    data: &mut NOTIFYICONDATAW,
 ) -> io::Result<()> {
     let _trails = Trails::suspend(s.disable_windows_trails);
     let mut msg = MSG::default();
@@ -409,6 +408,7 @@ fn message_loop(
             EVENT if msg.lParam as u32 == WM_LBUTTONDBLCLK => Some(Action::Toggle),
             EVENT if msg.lParam as u32 == WM_RBUTTONUP => Menu::default().choose(data.hWnd, &s),
             REFRESH => {
+                refresh_icon(data);
                 if update.send(s.clone()).is_err() {
                     return Ok(());
                 }
@@ -496,7 +496,7 @@ pub fn run(settings: Settings, update: Sender<Settings>) -> io::Result<()> {
             uID: 1,
             uFlags: NIF_ICON | NIF_TIP | NIF_MESSAGE,
             uCallbackMessage: NOTIFY,
-            hIcon: icon(instance),
+            hIcon: icon(light_taskbar()),
             ..Default::default()
         };
         let tip = "CoolCursor";
@@ -508,7 +508,7 @@ pub fn run(settings: Settings, update: Sender<Settings>) -> io::Result<()> {
                 "Could not create the CoolCursor tray icon",
             ))
         } else {
-            let result = message_loop(settings, update, &data);
+            let result = message_loop(settings, update, &mut data);
             Shell_NotifyIconW(NIM_DELETE, &data);
             result
         };

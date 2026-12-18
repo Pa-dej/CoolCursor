@@ -1,56 +1,57 @@
-# CoolCursor
+<div align="center">
+  <img src="assets/readme/banner.svg" alt="CoolCursor by padej_ — Motion blur and cursor trails for Windows" width="900">
+</div>
 
-CoolCursor рисует плавный шлейф за системным курсором в Windows 10 и 11. Прозрачное окно пропускает щелчки и не забирает фокус. Настоящий указатель остаётся чётким.
+CoolCursor adds motion blur and trails to the Windows pointer so you can follow fast movements across the screen. The overlay lets clicks through and leaves the system cursor and its click position unchanged.
 
-## Быстрый запуск
+## Features
 
-Для сборки нужны Rust с целью `x86_64-pc-windows-msvc`, линкер MSVC и Windows SDK.
+- Choose from six effects. Phosphor fades each cursor impression in place. Classic Motion Blur redraws the trail every frame. Ribbon draws a tapered line.
+- Use Monkey Motion Blur for a short, soft trailing edge. Kitty follows fast turns, and Strobe shows speed through the spacing between marks.
+- Double-click the tray icon to toggle the effect. The icon turns white on a dark taskbar and light blue on a light taskbar.
+- Pause trails in full-screen apps or start CoolCursor with Windows.
+
+## Quick Start
+
+On Windows 10 or 11, install Rust with the `x86_64-pc-windows-msvc` toolchain, the MSVC linker and the Windows SDK. From the repository root, run this command in PowerShell.
 
 ```powershell
 cargo run --release --locked
 ```
 
-Готовый файл `target\release\CoolCursor.exe` можно запустить из любой папки. Установка и права администратора для этого не нужны.
+A pointer icon appears in the system tray. Move the mouse to see the default Phosphor effect. Right-click the icon and choose **Mode** to try another effect.
 
-Щёлкни правой кнопкой по значку в трее, чтобы открыть меню. Двойной щелчок включает и выключает эффект. Чтобы закрыть программу и восстановить системный след указателя, выбери «Выход».
+You can run `target\release\CoolCursor.exe` directly without installation or administrator privileges. Choose **Exit** in the tray menu to restore Windows pointer trails if CoolCursor disabled them.
 
-## Режимы
+## Documentation
 
-* **Фосфор** постепенно гасит отпечатки курсора. Прогноз движения виден только в текущем кадре. Этот режим включён по умолчанию.
-* **Классический** заново расставляет копии курсора вдоль траектории в каждом кадре.
-* **Плавный шлейф** рисует ленту, которая сужается и бледнеет к концу.
-* **Monkey Motion Blur** рисует короткий след против направления движения. Чем быстрее движется курсор, тем длиннее след. При повороте направление следа меняется по последним замерам мыши.
-* **Kitty (при рывках)** соединяет прежнюю и текущую позиции сужающейся лентой. При повороте лента изгибается, а при остановке её хвост догоняет указатель.
-* **Стробоскоп** оставляет короткие штрихи вдоль движения. На быстрых участках они расходятся, на медленных сближаются. Каждая четвёртая метка крупнее.
+- [Settings and defaults](docs/settings.md)
+- [Cursor capture and overlay](docs/win32.md)
+- [How Kitty follows curves and Strobe shows speed](docs/strobe.md)
+- [The kitty terminal cursor trail that inspired Kitty mode](https://sw.kovidgoyal.net/kitty/conf/#opt-kitty.cursor_trail)
 
-Выбери «Режим → Стробоскоп» и начни с интервала 16 мс. Для более плотного рисунка попробуй 8 мс, для редких акцентов выбери 24 мс. Цвет и толщину задают `TrailColor` и `TrailWidth`. [Как устроен эффект и почему Kitty срезал дугу](docs/strobe.md).
+## Configuration
 
-Для режима Kitty открой «Режим → Kitty (при рывках)». Если след появляется слишком часто, увеличь «Порог рывка за 16 мс» с 20 до 32 пикселей. Чтобы хвост догонял указатель быстрее, уменьши «Затухание Kitty» со 180 до 120 мс. Цвет и ширину задают `TrailColor` и `TrailWidth`. Эффект основан на [анимации текстового курсора kitty](https://sw.kovidgoyal.net/kitty/conf/#opt-kitty.cursor_trail).
+Choose **Open settings.json** in the tray menu to open `%APPDATA%\CoolCursor\settings.json`. Exit CoolCursor before editing, then save and relaunch. Set `TrailColor` and `TrailWidth` to change the ribbon, Kitty trail and Strobe marks. The default color is `#E6F0FF`.
 
-Для Monkey выбери «Режим → Monkey Motion Blur», затем «Интенсивность Monkey». Диапазон составляет 0–300%, начальное значение 50%. Monkey размывает только задний край указателя. Длина размытия зависит от скорости. Компенсация задержки доступна в режимах «Фосфор», «Классический» и «Плавный шлейф».
+| To change | Tray setting | Starting point |
+| --- | --- | --- |
+| How often Kitty appears | Movement threshold per 16 ms | Raise 20 px to 32 px for larger jumps |
+| How quickly Kitty catches up | Kitty decay | Lower 180 ms to 120 ms |
+| Distance between Strobe marks | Mark interval | Try 8 ms for a denser trail or 24 ms for wider gaps |
+| Monkey blur length | Monkey strength | Start at 50% and adjust up to 300% |
+| Frame rate | Frame rate | Auto uses the highest display refresh rate, limited to 60–360 Hz |
+| A gap behind the pointer | Latency compensation | Auto predicts one frame ahead in Phosphor, Classic Motion Blur and Ribbon |
 
-В меню можно изменить длину шлейфа, интенсивность, плотность копий, частоту кадров и сглаживание. По умолчанию шлейф длится 300 мс. В режиме «Авто» программа выбирает максимальную частоту мониторов в пределах 60–360 Гц.
+By default, **Pause in full screen** includes borderless windows and browsers in F11 mode. Choose **Exclusive Direct3D only** or **Never** to keep the effect in more apps. Exclusive full-screen games, the Start menu and system panels can cover the overlay. Animated cursors use their first frame.
 
-Если при резком движении шлейф отстаёт от указателя, включи «Компенсацию задержки». В режиме «Авто» программа прогнозирует движение на один кадр вперёд.
+## Architecture
 
-## Настройки
+The [tray](src/tray.rs) sends [settings](src/settings.rs) to the rendering thread. The [overlay](src/platform.rs) polls the cursor about once per millisecond. The [renderer](src/renderer.rs) builds the selected effect and sends only its bounding rectangle to Windows through `UpdateLayeredWindow`.
 
-Программа читает `%APPDATA%\CoolCursor\settings.json` при запуске. Старый файл можно оставить. Чтобы изменить цвет и ширину ленты, выбери «Открыть settings.json», закрой CoolCursor, измени `TrailColor` и `TrailWidth` и запусти программу снова. Например, укажи `#E6F0FF`.
+The [build script](build.rs) generates the Windows icon resources from the [pointer SVG](assets/pointer-jelly-fill.svg).
 
-Пункт «Запускать вместе с Windows» управляет записью `CoolCursor` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-
-По умолчанию программа ставит эффект на паузу, если активное окно без рамки закрывает весь монитор. Это касается и браузера в режиме F11. В меню можно выбрать «Только эксклюзивный D3D» или «Никогда». В эксклюзивном полноэкранном режиме игра может скрыть оверлей даже без паузы. Для анимированного курсора программа использует первый кадр.
-
-Меню «Пуск» и системные панели Windows могут перекрыть шлейф.
-
-## Разработка
-
-Поток окна опрашивает курсор с интервалом около 1 мс. Рендерер сглаживает траекторию сплайном Catmull-Rom и рассчитывает положение указателя с учётом поворотов. Win32 получает только прямоугольник шлейфа через `UpdateLayeredWindow`.
-
-* [Рендерер](src/renderer.rs) вычисляет траекторию и смешивает пиксели.
-* [Оверлей](src/platform.rs) получает форму курсора, следит за полноэкранными окнами и выводит кадры.
-* [Трей](src/tray.rs) управляет меню и автозапуском.
-* [Настройки](src/settings.rs) читают и сохраняют JSON.
+### Checks
 
 ```powershell
 cargo fmt --check
@@ -58,4 +59,12 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Для проверки трея закрой CoolCursor и выполни `cargo test --release --test desktop -- --ignored`. Тест запускает отдельный процесс с временными настройками, проверяет стили окна, переключает эффект и закрывает приложение.
+Close CoolCursor before running the desktop test. It launches the app with temporary settings, checks window styles, toggles the effect and exits.
+
+```powershell
+cargo test --release --locked --test desktop -- --ignored
+```
+
+## License
+
+CoolCursor uses the [MIT License](LICENSE).

@@ -1,35 +1,35 @@
-# Почему на дуге меняется след
+# How cursor trails follow a curve
 
-![Сравнение трёх способов рисования на одной дуге](strobe.svg)
+![Original Kitty, path-based Kitty and timed Strobe marks on the same arc](strobe.svg)
 
-Пунктир показывает путь указателя, белая точка отмечает его текущее положение. Это схема расчёта. Толщина и яркость линий условны.
+The dotted line shows the path. The white dot marks the current position. The illustration uses simplified line widths and brightness.
 
-## Что видно между кадрами
+## What happens between frames
 
-При равномерном прямом движении расстояние между позициями на соседних обновлениях равно скорости в пикселях в секунду, делённой на число обновлений в секунду. При 2400 px/с это 40 px на 60 Гц, 16,7 px на 144 Гц и 10 px на 240 Гц. Расчёт предполагает, что при каждом обновлении появляется новая позиция. Частота опроса мыши, отрисовки оверлея и развёртки дисплея может различаться.
+For constant speed in a straight line, divide speed in pixels per second by the refresh rate. At 2,400 px/s, a cursor travels 40 px per refresh at 60 Hz, 16.7 px at 144 Hz and 10 px at 240 Hz. This assumes a new position at every refresh. Mouse reports, overlay frames and display refreshes can arrive at different rates.
 
-На отдельном кадре может быть одна стрелка. Когда взгляд неподвижен, её последовательные положения могут восприниматься как несколько отдельных контуров. При слежении глазами положение стрелки относительно сетчатки меняется иначе. На дисплее, который удерживает кадр до следующего обновления, движение глаз за это время может давать смаз. Видимость отдельных контуров также зависит от контраста и положения в поле зрения. Универсальной частоты, после которой ступеньки исчезают, нет. См. [Watson, Ahumada и Farrell, 1986](https://web.stanford.edu/~jefarrel/Publications/1980s/1986_WatsonSampledMotion.pdf) и [Watson, 2013](https://journal.smpte.org/periodicals/SMPTE%20Motion%20Imaging%20Journal/122/2/8/).
+Each recorded frame can show a single arrow while the viewer sees several outlines. With a fixed gaze, successive cursor positions fall on different parts of the retina. When the eye follows the cursor, the eye keeps moving while the display holds each frame. This can produce blur. Contrast and peripheral vision also affect visibility. No single refresh rate removes stepping under all conditions. See [Watson, Ahumada and Farrell (1986)](https://web.stanford.edu/~jefarrel/Publications/1980s/1986_WatsonSampledMotion.pdf) and [Watson (2013)](https://journal.smpte.org/periodicals/SMPTE%20Motion%20Imaging%20Journal/122/2/8/).
 
-[Техническая записка CIE](https://files.cie.co.at/Pubs/TN/CIE_TN_006-2016.pdf#page=12) различает стробоскопический эффект для движущегося объекта и фантомный ряд при быстром переводе взгляда через модулированный источник света. На экране похожий рисунок может возникать из-за дискретных положений курсора. По одной записи нельзя установить, как именно работала подсветка или куда двигался взгляд.
+The [CIE technical note](https://files.cie.co.at/Pubs/TN/CIE_TN_006-2016.pdf#page=12) distinguishes the stroboscopic effect on a moving object from a phantom array seen during rapid eye movement across a modulated light source. Discrete cursor positions can create a similar pattern. A screen recording alone cannot establish backlight behavior or gaze direction.
 
-## Почему Kitty срезал поворот
+## Why Kitty used to cut corners
 
-В версии `6caa0aa` хвост и контрольная точка кривой двигались к указателю по прямой. Для хвоста доля пройденного расстояния за кадр составляла `1 − exp(−4,6 × Δt / T)`, где T задавалось в миллисекундах. Для контрольной точки коэффициент был 11. Среднее двух разных точек окружности лежит внутри неё. На прямом участке такой ошибки поперёк пути нет.
+In `6caa0aa`, the tail and the curve control point moved toward the pointer in straight lines. Each frame moved the tail by a fraction `1 − exp(−4.6 × Δt / T)` of the remaining distance. Both the frame interval Δt and the decay time T use milliseconds. The control point used a coefficient of 11. Averaging two distinct positions on a circle puts the result inside the circle. Straight paths have no such lateral error.
 
-Для проверки я смоделировал движение по окружности радиусом 160 px на скорости 2400 px/с. В таблице приведено смещение относительно окружности через две секунды при затухании 400 мс. В средней точке старой кривой параметр Безье равен 0,5.
+The simulation used a radius of 160 px, a speed of 2,400 px/s and a decay time of 400 ms. These are the inward offsets after two seconds. The midpoint uses a Bézier parameter of 0.5.
 
-| Кадров/с | Хвост внутрь, px | Средняя точка внутрь, px |
+| Frames per second | Tail offset (px) | Midpoint offset (px) |
 | ---: | ---: | ---: |
-| 60 | 62,40 | 30,03 |
-| 144 | 62,61 | 31,21 |
-| 240 | 62,64 | 31,55 |
+| 60 | 62.40 | 30.03 |
+| 144 | 62.61 | 31.21 |
+| 240 | 62.64 | 31.55 |
 
-Теперь затухание сокращает длину ленты по измеренному пути. [Тест на окружности](../src/renderer/kitty.rs) подаёт координаты с шагом 1 мс. Он проверяет отклонение узлов линии меньше 0,01 px. В реальном движении точность ограничена округлением координат, частотой мыши и расстоянием между замерами.
+Kitty now shortens the ribbon along the measured path. The [circle test](../src/renderer/kitty.rs) samples every millisecond and checks that path vertices stay within 0.01 px of the radius. Real input depends on pixel rounding, mouse speed and report intervals.
 
-## Как читать «Стробоскоп»
+## Reading Strobe marks
 
-Время задаёт ритм. Каждые 16 мс по умолчанию появляется короткий штрих вдоль движения. На прямой при 600 px/с между центрами будет 9,6 px, при 2400 px/с будет 38,4 px. На дуге эти расстояния измеряются вдоль пути. Каждая четвёртая метка крупнее, поэтому ускорение заметно и по расстоянию между акцентами.
+By default, Strobe places a short dash every 16 ms along the direction of travel. At 600 px/s the marks sit 9.6 px apart. At 2,400 px/s the gap grows to 38.4 px. On a curve, measure this distance along the path. Every fourth mark is larger to make changes in speed easier to see.
 
-Положение метки вычисляется по соседним замерам. Метки гаснут на месте за десять интервалов. Программа пропускает длинные паузы, не мигает всем экраном и не меняет частоту дисплея. При 60 Гц несколько штрихов иногда появляются в одном кадре. Сам рисунок привязан ко времени движения.
+The renderer interpolates between reports. Each mark fades in place over ten intervals. Strobe skips long pauses and leaves the display refresh rate unchanged. At 60 Hz, several marks may first appear in the same frame.
 
-Чтобы сравнить эффекты, проведи мышью по кругу сначала с неподвижным взглядом в центре, затем следи за указателем. Повтори движение с отключённым эффектом, с Kitty и со «Стробоскопом». Разница между режимами показывает вклад отрисованного следа.
+Try tracing a circle while looking at its center. Repeat while following the pointer with your eyes. Compare the result with effects disabled, then with Kitty and Strobe.

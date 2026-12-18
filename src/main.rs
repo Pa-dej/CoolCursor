@@ -104,7 +104,7 @@ fn run() -> io::Result<()> {
     let result = tray::run(settings, send);
     worker
         .join()
-        .map_err(|_| io::Error::other("Ошибка потока отрисовки"))?;
+        .map_err(|_| io::Error::other("The rendering thread stopped unexpectedly."))?;
     result
 }
 
@@ -126,18 +126,22 @@ fn main() {
     };
     if mutex.is_null() {
         message(
-            &io::Error::from_raw_os_error(status as i32).to_string(),
+            &format!("Could not check for a running instance. Windows error {status}."),
             MB_ICONERROR,
         );
         return;
     }
     if status == ERROR_ALREADY_EXISTS {
         message(
-            "CoolCursor уже запущен. Проверь значок в трее.",
+            "CoolCursor is already running. Look for its icon in the system tray.",
             MB_ICONINFORMATION,
         );
     } else if let Err(e) = run() {
-        message(&e.to_string(), MB_ICONERROR);
+        let detail = match e.raw_os_error() {
+            Some(code) => format!("CoolCursor could not start. Windows error {code}."),
+            None => e.to_string(),
+        };
+        message(&detail, MB_ICONERROR);
     }
     // SAFETY: the successful CreateMutexW call above returned this handle.
     unsafe {
