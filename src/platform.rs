@@ -501,4 +501,41 @@ mod tests {
         assert_eq!(sprite.pixels.len(), sprite.w * sprite.h);
         assert!(sprite.pixels.contains(&0));
     }
+
+    #[test]
+    fn monkey_leaves_system_arrow_transparent_in_all_directions() {
+        use crate::renderer::Renderer;
+        use crate::settings::{Mode, Settings};
+        // SAFETY: the system owns this shared cursor.
+        let sprite = capture(unsafe { LoadCursorW(null_mut(), IDC_ARROW) }).unwrap();
+        let settings = Settings {
+            mode: Mode::Monkey,
+            monkey_strength: 300,
+            ..Settings::default()
+        };
+        for (dx, dy) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (-1, 1),
+            (1, -1),
+            (-1, -1),
+        ] {
+            let mut r = Renderer::default();
+            for t in 0..=5 {
+                r.sample(dx * t, dy * t, t as f64);
+            }
+            let f = r.render(5., 16., &settings, &sprite).unwrap();
+            let x = (dx * 5 - sprite.hot_x - f.x) as usize;
+            let y = (dy * 5 - sprite.hot_y - f.y) as usize;
+            for (i, p) in sprite.pixels.iter().enumerate() {
+                if p >> 24 != 0 {
+                    assert_eq!(f.pixels[(y + i / sprite.w) * f.w + x + i % sprite.w], 0);
+                }
+            }
+            assert!(f.pixels.iter().any(|p| *p != 0));
+        }
+    }
 }

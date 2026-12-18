@@ -350,29 +350,24 @@ impl Renderer {
         if s.mode == Mode::Monkey {
             let old = self.points.partition_point(|p| last.t - p.t > 32.);
             self.discard(old);
-            let trail = crate::monkey::sample(&self.points, now, lead, s.monkey_strength)?;
-            let mut bounds = Rect::default();
-            let mut stamps = [(last, 0); 12];
-            for (slot, (dx, dy, weight)) in stamps.iter_mut().zip(trail.samples()) {
-                if weight == 0 {
-                    continue;
-                }
-                let p = Point {
-                    x: last.x + dx as f64,
-                    y: last.y + dy as f64,
-                    t: now,
-                };
-                bounds.include(p.x as i32 - sp.hot_x, p.y as i32 - sp.hot_y, sp.w, sp.h);
-                *slot = (p, weight);
-            }
-            if bounds.w() == 0 {
+            let trail = crate::monkey::sample(&self.points, now, s.monkey_strength)?;
+            let [dx, dy] = trail.extent();
+            if dx == 0 && dy == 0 {
                 return None;
             }
+            let x = last.x as i32 - sp.hot_x;
+            let y = last.y as i32 - sp.hot_y;
+            let mut bounds = Rect::default();
+            bounds.include(x, y, sp.w, sp.h);
+            bounds.include(x + dx, y + dy, sp.w, sp.h);
             self.output.clear(bounds)?;
-            for (p, weight) in stamps {
-                self.output.stamp(sp, p, weight);
-            }
-            return Some(self.output.frame());
+            trail.paint(sp, &mut self.output.pixels);
+            return self
+                .output
+                .pixels
+                .iter()
+                .any(|p| *p != 0)
+                .then(|| self.output.frame());
         }
         let duration = s.duration_ms as f64;
         let old = self.points[..self.points.len() - 1].partition_point(|p| p.t < now - duration);
@@ -589,7 +584,7 @@ mod tests {
         assert!(r.render(0., 16., &s, &sprite()).is_none());
         r.sample(-100, 12, 16.);
         let frame = r.render(16., 16., &s, &sprite()).unwrap();
-        assert_eq!(frame.x, -106);
+        assert_eq!(frame.x, -108);
         assert_eq!(frame.y, 12);
         assert!(frame.pixels.iter().any(|&p| p != 0));
         assert!(r.render(200., 16., &s, &sprite()).is_none());
@@ -605,10 +600,12 @@ mod tests {
         r.sample(2, 0, 2.);
         r.sample(4, 0, 4.);
         let f = r.render(4., 8., &s, &sprite()).unwrap();
-        assert_eq!(f.x, 6);
+        assert_eq!(f.x, -4);
+        assert_eq!(f.x + f.w as i32 - 1, 4);
+        assert_eq!(f.pixels.last(), Some(&0));
         s.latency_compensation_ms = 0.;
         let f = r.render(4., 8., &s, &sprite()).unwrap();
-        assert_eq!(f.x, -2);
+        assert_eq!(f.x, -4);
         assert!(r.render(20., 8., &s, &sprite()).is_none());
     }
     #[test]
