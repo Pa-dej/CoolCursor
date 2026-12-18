@@ -13,6 +13,7 @@ use windows_sys::{
         Media::{timeBeginPeriod, timeEndPeriod},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
+            Magnification::{MagInitialize, MagShowSystemCursor, MagUninitialize},
             Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::*,
         },
@@ -199,7 +200,52 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
+// Magnification visibility is global. Only issue a restore for a hide we own.
+// Keep both calls and library lifetime on the window thread.
+#[derive(Default)]
+struct SystemPointer {
+    initialized: bool,
+    hidden: bool,
+}
+
+impl SystemPointer {
+    fn conceal(&mut self) -> bool {
+        if self.hidden {
+            return true;
+        }
+        // SAFETY: called only after presenting a replacement to a live window.
+        unsafe {
+            if !self.initialized {
+                self.initialized = MagInitialize() != 0;
+            }
+            self.hidden = self.initialized && MagShowSystemCursor(0) != 0;
+        }
+        self.hidden
+    }
+
+    fn restore(&mut self) {
+        // SAFETY: a successful conceal keeps Magnification initialized.
+        if self.hidden && unsafe { MagShowSystemCursor(1) } != 0 {
+            self.hidden = false;
+        }
+    }
+}
+
+impl Drop for SystemPointer {
+    fn drop(&mut self) {
+        self.restore();
+        if self.initialized {
+            // SAFETY: balances the single successful MagInitialize.
+            unsafe {
+                MagUninitialize();
+            }
+        }
+    }
+}
+
 pub struct Overlay {
+    pointer: SystemPointer,
+    cursor: HCURSOR,
     hwnd: HWND,
     visible: bool,
     next_raise: Instant,
@@ -252,6 +298,8 @@ impl Overlay {
             Ok(Self {
                 hwnd,
                 visible: false,
+                pointer: SystemPointer::default(),
+                cursor: null_mut(),
                 next_raise: now,
                 timer: timeBeginPeriod(1) == 0,
                 dib: None,
@@ -276,23 +324,13 @@ impl Overlay {
             }
         }
         if RESET.replace(false) {
+            self.hide();
             self.cache.clear();
         }
         true
     }
 
     pub fn poll(&mut self, pause: FullscreenPause) -> Option<(i32, i32, &Sprite)> {
-        let mut ci = CURSORINFO {
-            cbSize: size_of::<CURSORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: ci is a writable CURSORINFO with the required size field.
-        if unsafe { GetCursorInfo(&mut ci) } == 0
-            || ci.flags & CURSOR_SHOWING == 0
-            || ci.hCursor.is_null()
-        {
-            return None;
-        }
         let now = Instant::now();
         if Some(pause) != self.pause_mode || now >= self.check {
             self.pause_mode = Some(pause);
@@ -302,6 +340,27 @@ impl Overlay {
         if self.paused {
             return None;
         }
+        if self.pointer.hidden {
+            // GetCursorInfo may fail while Magnification hides the system sprite.
+            let mut pt = POINT::default();
+            // SAFETY: pt is a writable screen-coordinate pair.
+            if unsafe { GetCursorPos(&mut pt) } == 0 {
+                return None;
+            }
+            return Some((pt.x, pt.y, self.cache.get(&self.cursor)?.as_ref()?));
+        }
+        let mut ci = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: ci has the required size and lives through the call.
+        if unsafe { GetCursorInfo(&mut ci) } == 0
+            || ci.flags & CURSOR_SHOWING == 0
+            || ci.hCursor.is_null()
+        {
+            return None;
+        }
+        self.cursor = ci.hCursor;
         // A theme change can reuse the handle of an existing cursor.
         if now >= self.refresh {
             self.cache.remove(&ci.hCursor);
@@ -383,7 +442,14 @@ impl Overlay {
             }
         }
     }
+    pub fn replace_pointer(&mut self) {
+        if self.visible && !self.pointer.conceal() {
+            self.hide();
+        }
+    }
+
     pub fn hide(&mut self) {
+        self.pointer.restore();
         if self.visible {
             // SAFETY: the overlay owns this window on this thread.
             unsafe {
@@ -396,6 +462,7 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.pointer.restore();
         // SAFETY: destroy the window on its original thread and balance timeBeginPeriod.
         unsafe {
             DestroyWindow(self.hwnd);
@@ -492,6 +559,21 @@ mod tests {
         assert_eq!(recover_pixel(0x123456, 0x123456), 0xff123456);
         assert_eq!(recover_pixel(0x408000, 0xbfff7f), 0x80408000);
         assert_eq!(recover_pixel(0xffffff, 0), 0xc82b2b2b);
+    }
+    #[test]
+    #[ignore = "briefly changes system cursor visibility on an interactive desktop"]
+    fn software_cursor_lifecycle() {
+        let mut overlay = Overlay::new().unwrap();
+        let (x, y, sp) = overlay.poll(FullscreenPause::Off).unwrap();
+        let sp = sp.clone();
+        overlay.present(x - sp.hot_x, y - sp.hot_y, sp.w, sp.h, &sp.pixels);
+        overlay.replace_pointer();
+        let hidden = overlay.pointer.hidden;
+        let position = overlay.poll(FullscreenPause::Off).is_some();
+        overlay.hide();
+        assert!(hidden && position);
+        assert!(!overlay.pointer.hidden);
+        assert!(overlay.poll(FullscreenPause::Off).is_some());
     }
     #[test]
     fn captures_system_arrow() {

@@ -8,6 +8,7 @@ pub enum Mode {
     Trail,
     Phosphor,
     Monkey,
+    Software,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FullscreenPause {
@@ -23,6 +24,7 @@ pub struct Settings {
     pub mode: Mode,
     pub duration_ms: i32,
     pub intensity: f64,
+    pub software_blur: i32,
     pub monkey_strength: i32,
     pub spacing_px: i32,
     pub fps: i32,
@@ -40,6 +42,7 @@ impl Default for Settings {
             mode: Mode::Phosphor,
             duration_ms: 300,
             intensity: 0.4,
+            software_blur: 75,
             monkey_strength: 50,
             spacing_px: 1,
             fps: 0,
@@ -78,7 +81,10 @@ impl Settings {
             }
         }
         for (name, variants) in [
-            ("Mode", &["MotionBlur", "Trail", "Phosphor", "Monkey"][..]),
+            (
+                "Mode",
+                &["MotionBlur", "Trail", "Phosphor", "Monkey", "Software"][..],
+            ),
             ("FullscreenPause", &["Off", "Exclusive", "Any"][..]),
         ] {
             let value = fields.get_mut(name)?;
@@ -93,6 +99,7 @@ impl Settings {
             *value = Value::from(*variants.get(index)?);
         }
         let mut s: Self = json::from_value(canonical).ok()?;
+        s.software_blur = s.software_blur.clamp(0, 100);
         s.monkey_strength = s.monkey_strength.clamp(0, 300);
         s.duration_ms = s.duration_ms.clamp(10, 2000);
         s.intensity = s.intensity.clamp(0.0, 1.0);
@@ -134,6 +141,13 @@ mod tests {
                 case.expected
             );
         }
+    }
+    #[test]
+    fn software_mode_round_trips() {
+        let s = Settings::parse(r#"{"Mode":4,"SoftwareBlur":150}"#).unwrap();
+        assert_eq!(s.mode, Mode::Software);
+        assert_eq!(s.software_blur, 100);
+        assert_eq!(Settings::parse(&json::to_string(&s).unwrap()), Some(s));
     }
     #[test]
     fn monkey_uses_separate_strength() {

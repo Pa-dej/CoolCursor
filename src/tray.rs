@@ -67,6 +67,7 @@ enum Action {
     Duration(i32),
     Intensity(i32),
     MonkeyStrength(i32),
+    SoftwareBlur(i32),
     Spacing(i32),
     Fps(i32),
     Latency(i32),
@@ -83,6 +84,7 @@ impl Action {
             Self::Smooth => s.smoothing = !s.smoothing,
             Self::Mode(mode) => s.mode = mode,
             Self::Duration(ms) => s.duration_ms = ms,
+            Self::SoftwareBlur(p) => s.software_blur = p,
             Self::MonkeyStrength(p) => s.monkey_strength = p,
             Self::Intensity(p) => s.intensity = f64::from(p) / 100.0,
             Self::Spacing(px) => s.spacing_px = px,
@@ -135,10 +137,21 @@ impl Menu {
                 (Mode::MotionBlur, "Motion blur (классический)"),
                 (Mode::Trail, "Плавный шлейф"),
                 (Mode::Monkey, "Monkey Motion Blur"),
+                (Mode::Software, "Программный курсор (Motion Blur)"),
             ] {
                 self.item(mode, label, s.mode == value, Action::Mode(value));
             }
-            if s.mode == Mode::Monkey {
+            if s.mode == Mode::Software {
+                let blur = self.group(root, w!("Размытие курсора"));
+                for p in [0, 25, 50, 75, 100] {
+                    self.item(
+                        blur,
+                        &format!("{p} %"),
+                        s.software_blur == p,
+                        Action::SoftwareBlur(p),
+                    );
+                }
+            } else if s.mode == Mode::Monkey {
                 let strength = self.group(root, w!("Интенсивность Monkey"));
                 for p in [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300] {
                     self.item(
@@ -182,7 +195,7 @@ impl Menu {
             for f in [60, 120, 144, 165, 240] {
                 self.item(fps, &format!("{f} Гц"), s.fps == f, Action::Fps(f));
             }
-            if s.mode != Mode::Monkey {
+            if !matches!(s.mode, Mode::Monkey | Mode::Software) {
                 self.item(root, "Сглаживание траектории", s.smoothing, Action::Smooth);
                 let latency = self.group(root, w!("Компенсация задержки"));
                 let current = s.latency_compensation_ms.round_ties_even() as i32;
