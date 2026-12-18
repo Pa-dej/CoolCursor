@@ -8,9 +8,6 @@ publish = false
 name = "CoolCursor"
 path = "src/main.rs"
 
-[features]
-uiaccess = []
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json_lenient = "0.2.4"

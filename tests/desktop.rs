@@ -1,5 +1,3 @@
-#![cfg(not(feature = "uiaccess"))]
-
 use std::{
     fs,
     process::{Child, Command},

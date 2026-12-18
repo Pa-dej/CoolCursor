@@ -9,12 +9,7 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::*,
-        Security::{GetTokenInformation, TOKEN_QUERY, TokenUIAccess},
-        System::{
-            LibraryLoader::GetModuleHandleW,
-            Registry::*,
-            Threading::{GetCurrentProcess, OpenProcessToken},
-        },
+        System::{LibraryLoader::GetModuleHandleW, Registry::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::{PCWSTR, w},
@@ -61,20 +56,6 @@ fn toggle_autostart() {
                 (command.len() * 2) as u32,
             );
         }
-    }
-}
-
-fn ui_access() -> bool {
-    let mut token = null_mut();
-    let mut value = 0u32;
-    // SAFETY: TokenUIAccess returns a DWORD. The token handle is owned here.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return false;
-        }
-        let ok = GetTokenInformation(token, TokenUIAccess, (&raw mut value).cast(), 4, &mut 0);
-        CloseHandle(token);
-        ok != 0 && value != 0
     }
 }
 
@@ -137,7 +118,7 @@ impl Menu {
         }
     }
 
-    fn choose(mut self, hwnd: HWND, s: &Settings, ui: bool) -> Option<Action> {
+    fn choose(mut self, hwnd: HWND, s: &Settings) -> Option<Action> {
         // SAFETY: The calling thread owns hwnd and the menus until DestroyMenu.
         unsafe {
             let root = CreatePopupMenu();
@@ -216,12 +197,6 @@ impl Menu {
                 );
             }
             AppendMenuW(root, MF_SEPARATOR, 0, null());
-            let status = if ui {
-                w!("Поверх меню Пуск: да (uiAccess)")
-            } else {
-                w!("Поверх меню Пуск: нет (без uiAccess)")
-            };
-            AppendMenuW(root, MF_GRAYED, 0, status);
             self.item(
                 root,
                 "Запускать вместе с Windows",
@@ -360,7 +335,6 @@ fn message_loop(
     mut s: Settings,
     update: Sender<Settings>,
     data: &NOTIFYICONDATAW,
-    ui: bool,
 ) -> io::Result<()> {
     let _trails = Trails::suspend(s.disable_windows_trails);
     let mut msg = MSG::default();
@@ -375,7 +349,7 @@ fn message_loop(
         }
         let action = match msg.message {
             EVENT if msg.lParam as u32 == WM_LBUTTONDBLCLK => Some(Action::Toggle),
-            EVENT if msg.lParam as u32 == WM_RBUTTONUP => Menu::default().choose(data.hWnd, &s, ui),
+            EVENT if msg.lParam as u32 == WM_RBUTTONUP => Menu::default().choose(data.hWnd, &s),
             REFRESH => {
                 if update.send(s.clone()).is_err() {
                     return Ok(());
@@ -426,7 +400,6 @@ fn message_loop(
 }
 
 pub fn run(settings: Settings, update: Sender<Settings>) -> io::Result<()> {
-    let ui = ui_access();
     // SAFETY: A hidden top-level window receives broadcasts and shell events.
     // Its class and icon remain valid until the message loop exits.
     unsafe {
@@ -468,11 +441,7 @@ pub fn run(settings: Settings, update: Sender<Settings>) -> io::Result<()> {
             hIcon: icon(instance),
             ..Default::default()
         };
-        let tip = if ui {
-            "CoolCursor (uiAccess)"
-        } else {
-            "CoolCursor"
-        };
+        let tip = "CoolCursor";
         for (i, c) in tip.encode_utf16().enumerate() {
             data.szTip[i] = c;
         }
@@ -481,7 +450,7 @@ pub fn run(settings: Settings, update: Sender<Settings>) -> io::Result<()> {
                 "Could not create the CoolCursor tray icon",
             ))
         } else {
-            let result = message_loop(settings, update, &data, ui);
+            let result = message_loop(settings, update, &data);
             Shell_NotifyIconW(NIM_DELETE, &data);
             result
         };
