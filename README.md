@@ -4,6 +4,16 @@
 
 CoolCursor adds motion blur and trails to the Windows pointer so you can follow fast movements across the screen. The overlay lets clicks through and leaves the system cursor and its click position unchanged.
 
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/kitty-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/kitty-light.svg">
+    <img src="assets/readme/kitty-light.svg" width="900" alt="Kitty leaves no trail during slow movement. A fast sweep draws a tapered trail that catches up with the pointer.">
+  </picture>
+  <br>
+  <sub>Kitty · Bibata Modern Ice · 12 px in 16 ms · 240 ms decay · 6 px width · 100% intensity</sub>
+</div>
+
 ## Features
 
 - Choose from six effects. Phosphor fades each cursor impression in place. Classic Motion Blur redraws the trail every frame. Ribbon draws a tapered line.
